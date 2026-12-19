@@ -1,8 +1,11 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
   "buildCommand": "python3 build_schedule.py",
   "outputDirectory": "public",
   "functions": {
-    "api/*.py": { "includeFiles": "data/schedule.json" }
+    "api/*.py": {
+      "includeFiles": "data/schedule.json"
+    }
   }
 }

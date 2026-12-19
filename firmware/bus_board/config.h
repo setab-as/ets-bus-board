@@ -18,6 +18,10 @@
 #define NIGHT_FROM_WEEKEND (23 * 60) // weekend nights from 23:00...
 #define NIGHT_TO_WEEKEND (10 * 60)   // ...to 10:00 on Saturday and Sunday
 
+// Back LED glow onto the wall (bus countdown and album colour).
+#define GLOW_ON true
+#define GLOW_MAX 255  // brightness 0..255
+
 #define TZ_INFO "<-06>6"  // Alberta time: UTC-6 all year, no clock changes (like Saskatchewan)
 
 // Screen

@@ -719,6 +719,7 @@ void setup() {
   tft.fillScreen(TFT_BLACK);
   ledcAttach(BL_PIN, 12000, 8);
   setBrightness(BRIGHTNESS_DAY);
+  glowBegin();
   band.setColorDepth(16);
   band.setSwapBytes(true);  // album art comes in as plain RGB565
   if (!band.createSprite(W, BAND_H)) logf("sprite alloc failed\n");
@@ -825,6 +826,7 @@ void loop() {
   // Check Spotify often on its screen, every 5 s in the day, 10 s at night.
   musicEvery = s == S_MUSIC ? 3000 : (byTime == S_MUSIC || byTime == S_CLOCK) ? 5000 : byTime == S_NIGHT ? 10000 : 0;
   setBrightness(s == S_NIGHT ? BRIGHTNESS_NIGHT : BRIGHTNESS_DAY);
+  glowTick(s, b, t, now);
 
   // Long uptimes slowly fragment memory until secure downloads (album art first)
   // stop fitting. Restart quietly while the night clock is showing: once a day

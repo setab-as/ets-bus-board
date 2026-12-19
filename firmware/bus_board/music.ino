@@ -10,6 +10,29 @@ const int REFL = 31;           // reflection height (the mock shows ~22% of the 
 const int INFO_X = ART_X + ART + 10;
 
 static uint16_t *artBuf = nullptr;  // ART x ART, RGB565
+
+// The cover's main colour for the back LED: the most common vivid hue, at full brightness.
+static uint32_t coverColour() {
+  float wsum[12] = {0}, rs[12] = {0}, gs[12] = {0}, bs[12] = {0}, total = 0;
+  for (int i = 0; i < ART * ART; i += 7) {
+    uint16_t v = artBuf[i];
+    float r = ((v >> 11) & 31) / 31.0f, g = ((v >> 5) & 63) / 63.0f, b = (v & 31) / 31.0f;
+    float mx = max(r, max(g, b)), mn = min(r, min(g, b)), c = mx - mn;
+    total += 1;
+    if (c < 0.12f || mx < 0.15f) continue;  // greys and near-black don't count
+    float h = mx == r ? fmodf((g - b) / c + 6, 6) : mx == g ? (b - r) / c + 2 : (r - g) / c + 4;
+    int bin = (int)(h * 2) % 12;
+    float w = c * mx;  // vivid, bright pixels count most
+    wsum[bin] += w, rs[bin] += r * w, gs[bin] += g * w, bs[bin] += b * w;
+  }
+  int best = 0;
+  for (int k = 1; k < 12; k++) if (wsum[k] > wsum[best]) best = k;
+  if (wsum[best] < total * 0.02f) return 0xFFD8B0;  // black-and-white cover: warm white
+  float r = rs[best] / wsum[best], g = gs[best] / wsum[best], b = bs[best] / wsum[best];
+  float mx = max(r, max(g, b)), mn = min(r, min(g, b)) / mx * 0.7f;
+  auto ch = [&](float v) { return (uint32_t)constrain((v / mx - mn) / (1 - mn) * 255, 0.0f, 255.0f); };
+  return ch(r) << 16 | ch(g) << 8 | ch(b);
+}
 static int artOffX = 0, artOffY = 0;  // crop of the decoded image
 static String artLoadedUrl;
 static volatile bool artDecoding = false;  // the art buffer is being rewritten
@@ -333,7 +356,7 @@ void spotifyTick(uint32_t every) {
   // Album art first, then show the new song (title and cover change together),
   // then fetch what's up next, which is slower.
   if (t.artUrl != "" && t.artUrl != artLoadedUrl && (t.artUrl != failedArt || millis() - failedAt > 60000)) {
-    if (downloadArt(t.artUrl)) artLoadedUrl = t.artUrl, failedArt = "";
+    if (downloadArt(t.artUrl)) artLoadedUrl = t.artUrl, failedArt = "", artGlow = coverColour();
     else failedArt = t.artUrl, failedAt = millis();
   }
   t.hasArt = t.artUrl != "" && t.artUrl == artLoadedUrl;

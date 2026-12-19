@@ -801,6 +801,7 @@ void loop() {
       String cmd = logClient.readStringUntil('\n');
       cmd.trim();
       if (cmd == "art") dumpArt();
+      if (cmd == "led") ledTest();
     }
   } else {
     loggedIp = false;

@@ -3,7 +3,7 @@
 //   - Now Playing: the main colour of the album cover (dimmer when paused)
 //   - Everything else: off
 
-const int LED_R = 4, LED_G = 16, LED_B = 17;  // the LED is on when its pin is low
+const int LED_R = 22, LED_G = 16, LED_B = 17;  // E32R28T: red is on IO22 (not 4 like most CYDs); on when low
 
 static volatile uint32_t artGlow = 0;  // main colour of the current cover, 0xRRGGBB
 
@@ -33,7 +33,21 @@ int busLeaveIn(const BusData &b, time_t now) {
   return 9999;
 }
 
+static uint32_t ledTestUntil = 0;  // "led" in the network log lights each pin alone for 3 s
+void ledTest() {
+  ledTestUntil = millis() + 36000;
+  logf("LED test: pin %d, then %d, then %d, 3 s each, repeating for 36 s\n", LED_R, LED_G, LED_B);
+}
+
 void glowTick(Screen s, const BusData &b, const Track &t, time_t now) {
+  if (ledTestUntil && (int32_t)(ledTestUntil - millis()) > 0) {
+    int step = ((36000 - (ledTestUntil - millis())) / 3000) % 3;
+    ledcWrite(LED_R, step == 0 ? 0 : 255);
+    ledcWrite(LED_G, step == 1 ? 0 : 255);
+    ledcWrite(LED_B, step == 2 ? 0 : 255);
+    return;
+  }
+  ledTestUntil = 0;
   static float cr = 0, cg = 0, cb = 0;
   static uint32_t last = 0;
   uint32_t ms = millis();

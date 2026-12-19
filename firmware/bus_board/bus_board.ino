@@ -658,7 +658,9 @@ Screen autoScreen(time_t now) {
   bool weekend = lt.tm_wday == 0 || lt.tm_wday == 6;
   if (inWindow(minute, BUS_FROM, BUS_TO) && !(BUS_WEEKDAYS_ONLY && weekend)) return S_BUS;
   if (musicShowing) return S_MUSIC;  // playing music beats the night clock
-  if (inWindow(minute, NIGHT_FROM, NIGHT_TO)) return S_NIGHT;
+  bool weekendEve = lt.tm_wday == 5 || lt.tm_wday == 6;  // Friday or Saturday evening
+  if (minute >= (weekendEve ? NIGHT_FROM_WEEKEND : NIGHT_FROM) ||
+      minute < (weekend ? NIGHT_TO_WEEKEND : NIGHT_TO)) return S_NIGHT;
   return S_CLOCK;
 }
 Screen currentScreen(time_t now) {
@@ -670,6 +672,8 @@ bool busSoon(time_t now) {  // fetch often around the bus window
   struct tm lt;
   localtime_r(&now, &lt);
   int minute = lt.tm_hour * 60 + lt.tm_min;
+  bool weekend = lt.tm_wday == 0 || lt.tm_wday == 6;
+  if (BUS_WEEKDAYS_ONLY && weekend) return false;
   return inWindow(minute, BUS_FROM - 15, BUS_TO);
 }
 

@@ -9,11 +9,14 @@
 #define WALK_MIN 5
 
 // Auto screen schedule, in minutes after midnight (Edmonton time).
-#define BUS_FROM (6 * 60)            // bus times from 6:00...
-#define BUS_TO (8 * 60 + 30)         // ...to 8:30
-#define BUS_WEEKDAYS_ONLY true
-#define NIGHT_FROM (23 * 60)         // dimmed clock from 23:00...
-#define NIGHT_TO (6 * 60)            // ...to 6:00
+#define BUS_FROM (7 * 60)            // bus times from 7:00...
+#define BUS_TO (9 * 60)              // ...to 9:00
+#define BUS_WEEKDAYS_ONLY true       // no bus screen on Saturday or Sunday
+// Dimmed night clock. Friday and Saturday nights are weekend nights.
+#define NIGHT_FROM (22 * 60)         // school nights from 22:00...
+#define NIGHT_TO (7 * 60)            // ...to 7:00 on weekdays
+#define NIGHT_FROM_WEEKEND (23 * 60) // weekend nights from 23:00...
+#define NIGHT_TO_WEEKEND (10 * 60)   // ...to 10:00 on Saturday and Sunday
 
 #define TZ_INFO "<-06>6"  // Alberta time: UTC-6 all year, no clock changes (like Saskatchewan)
 

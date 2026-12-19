@@ -265,11 +265,15 @@ static bool downloadArt(const String &url) {
 void spotifyTick(uint32_t every) {
   static uint32_t lastPoll = 0, lastQueue = 0, lastPlaying = 0;
   static String lastUri, lastNext, failedArt;
-  static uint32_t failedAt = 0;
+  static uint32_t failedAt = 0, songEndsAt = 0;
   if (!spotifyEnabled() || every == 0) return;
   uint32_t now = millis();
   if ((int32_t)(now - spotifyWaitUntil) < 0) return;
-  if (lastPoll && now - lastPoll < every) return;
+  // Poll on the usual interval, and also right when the current song should end,
+  // so the next one shows up without waiting for the next regular check.
+  bool songOver = songEndsAt && (int32_t)(now - songEndsAt) >= 0;
+  if (lastPoll && now - lastPoll < every && !songOver) return;
+  songEndsAt = 0;
   lastPoll = now;
 
   JsonDocument filter;
@@ -324,9 +328,23 @@ void spotifyTick(uint32_t every) {
   }
   if (t.playing) lastPlaying = t.at;
   t.lastPlaying = lastPlaying;
+  if (t.playing && t.duration > t.progress) songEndsAt = t.at + (t.duration - t.progress) + 800;
+
+  // Album art first, then show the new song (title and cover change together),
+  // then fetch what's up next, which is slower.
+  if (t.artUrl != "" && t.artUrl != artLoadedUrl && (t.artUrl != failedArt || millis() - failedAt > 60000)) {
+    if (downloadArt(t.artUrl)) artLoadedUrl = t.artUrl, failedArt = "";
+    else failedArt = t.artUrl, failedAt = millis();
+  }
+  t.hasArt = t.artUrl != "" && t.artUrl == artLoadedUrl;
+  bool newSong = t.uri != lastUri;
+  if (newSong) {
+    t.next = "";  // the old "up next" is usually this song
+    publishTrack(t);
+  }
 
   // What's up next: once per song, and every minute in case the queue changed.
-  if (t.active && (t.uri != lastUri || now - lastQueue > 60000)) {
+  if (t.active && (newSong || now - lastQueue > 60000)) {
     lastQueue = now;
     JsonDocument qf, q;
     qf["queue"][0]["name"] = true;
@@ -343,13 +361,6 @@ void spotifyTick(uint32_t every) {
   }
   t.next = lastNext;
   lastUri = t.uri;
-
-  // Album art: fetch it before showing the new song, so the two change together.
-  if (t.artUrl != "" && t.artUrl != artLoadedUrl && (t.artUrl != failedArt || millis() - failedAt > 60000)) {
-    if (downloadArt(t.artUrl)) artLoadedUrl = t.artUrl, failedArt = "";
-    else failedArt = t.artUrl, failedAt = millis();
-  }
-  t.hasArt = t.artUrl != "" && t.artUrl == artLoadedUrl;
   static String lastLog;
   String state = String(t.active ? (t.playing ? "playing" : "paused") : "nothing playing") + (t.hasArt ? ", album art ok" : "") +
                  (t.next != "" ? ", up next ok" : "");

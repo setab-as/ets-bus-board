@@ -21,6 +21,7 @@
 #include <WiFiClientSecure.h>
 #include <XPT2046_Touchscreen.h>
 #include <time.h>
+#include <esp_core_dump.h>
 
 #include "certs.h"
 #include "config.h"
@@ -64,6 +65,21 @@ uint32_t gradAt(const Grad &g, int y) {
 }
 
 // ------------------------------------------------------------------ data --
+
+// Summary of the last crash, read from the core dump in flash at start-up.
+// Decode the addresses with xtensa-esp32-elf-addr2line against that build's .elf.
+char lastCrash[360] = "";
+void readLastCrash() {
+  if (esp_core_dump_image_check() != ESP_OK) return;
+  esp_core_dump_summary_t *c = (esp_core_dump_summary_t *)malloc(sizeof(esp_core_dump_summary_t));
+  if (c && esp_core_dump_get_summary(c) == ESP_OK) {
+    int n = snprintf(lastCrash, sizeof lastCrash, "last crash: task %s, cause %u, pc 0x%08x, build %.8s, backtrace",
+                     c->exc_task, (unsigned)c->ex_info.exc_cause, (unsigned)c->exc_pc, (const char *)c->app_elf_sha256);
+    for (uint32_t i = 0; i < c->exc_bt_info.depth && i < 16 && n < (int)sizeof lastCrash - 12; i++)
+      n += snprintf(lastCrash + n, sizeof lastCrash - n, " 0x%08x", (unsigned)c->exc_bt_info.bt[i]);
+  }
+  free(c);
+}
 
 extern TaskHandle_t loopTaskHandle;  // Arduino's loop task (for the stack check)
 
@@ -693,6 +709,7 @@ void showMessage(const String &title, const String &detail) {
 void setup() {
   Serial.begin(115200);
   logLock = xSemaphoreCreateMutex();
+  readLastCrash();
   tft.init();
   tft.setRotation(ROTATION);
   tft.fillScreen(TFT_BLACK);
@@ -714,7 +731,10 @@ void setup() {
   WiFi.setHostname("bus-board");
   WiFi.setAutoReconnect(true);
   WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
-  configTzTime(TZ_INFO, "pool.ntp.org", "time.google.com");
+  // Time servers by address (Google's fixed time.google.com addresses), not by
+  // name: an SNTP name lookup running while an HTTPS request looks up its own
+  // server trips a lock check in the ESP32 network stack and restarts the board.
+  configTzTime(TZ_INFO, "216.239.35.0", "216.239.35.4", "216.239.35.8");
 
   ArduinoOTA.setHostname("bus-board");
   ArduinoOTA.setPassword(OTA_PASSWORD);
@@ -770,6 +790,7 @@ void loop() {
                                         "power dip (brownout)", "SDIO", "USB", "JTAG", "eFuse", "power glitch", "CPU lockup"};
       int why = (int)esp_reset_reason();
       logf("bus board log, up %lu s, last restart: %s\n", millis() / 1000, why < 16 ? WHY[why] : "other");
+      if (lastCrash[0]) logf("%s\n", lastCrash);
     }
     if (logClient && logClient.connected() && logClient.available()) {
       String cmd = logClient.readStringUntil('\n');
@@ -805,7 +826,7 @@ void loop() {
   // stop fitting. Restart quietly while the night clock is showing: once a day
   // at 4 am, or sooner if memory gets too tight. Takes a few seconds.
   static uint32_t lowSince = 0;
-  if (ESP.getMaxAllocHeap() < 45000) { if (!lowSince) lowSince = millis(); } else lowSince = 0;
+  if (ESP.getMaxAllocHeap() < 32000) { if (!lowSince) lowSince = millis(); } else lowSince = 0;
   if (s == S_NIGHT && clockSet()) {
     struct tm lt;
     localtime_r(&now, &lt);

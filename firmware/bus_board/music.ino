@@ -32,7 +32,7 @@ void dumpArt() {
   if (!artBuf || artDecoding) return;
   String url = artLoadedUrl;
   static const char HEXD[] = "0123456789abcdef";
-  static char row[ART * 4 + 1];
+  char row[ART * 4 + 1];  // on the stack: a static buffer shifts memory layout
   xSemaphoreTake(logLock, portMAX_DELAY);
   logClient.printf("ARTDUMP %s %08x\n", url.c_str(), (unsigned)artChecksum());
   for (int r = 0; r < ART; r++) {

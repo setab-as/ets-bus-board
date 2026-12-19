@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ETS Bus Board</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <!-- The device: a 2.8" ESP32 display in a clear acrylic case. The screen is
+       laid out at the real 320x240 resolution and scaled up for viewing. -->
+  <div class="device" id="device">
+    <div class="screw tl"></div><div class="screw tr"></div>
+    <div class="screw bl"></div><div class="screw br"></div>
+    <div class="screen-wrap">
+      <div class="screen" id="screen" title="Tap to switch screens">
+        <!-- Screen 1: bus times -->
+        <div class="view" id="viewBus">
+        <header class="top">
+          <span class="badge" id="badge">--</span>
+          <span class="dest" id="dest"></span>
+          <span class="clock" id="clock">--:--</span>
+        </header>
+        <div class="stop" id="stop"></div>
+
+        <section class="hero" id="hero">
+          <div class="big"><span id="mins">--</span><small id="unit">min</small></div>
+          <div class="due">
+            <span id="due">Loading…</span>
+            <span class="tag" id="tag"></span>
+          </div>
+        </section>
+
+        <ol class="later" id="later"></ol>
+
+        <footer class="status" id="status">
+          <span class="sfill" id="statusFill"></span>
+          <span id="statusText">Connecting…</span>
+        </footer>
+        </div>
+
+        <!-- Screen 2: now playing -->
+        <div class="view" id="viewMusic" hidden>
+          <header class="mtop">
+            <span class="mlabel" id="mLabel">Now playing</span>
+            <span class="clock" id="mClock">--:--</span>
+          </header>
+          <div class="mbody">
+            <div class="art" id="mArt"><span>♪</span></div>
+            <div class="minfo">
+              <div class="mtitle" id="mTitle">Nothing playing</div>
+              <div class="martist" id="mArtist"></div>
+              <div class="malbum" id="mAlbum"></div>
+            </div>
+          </div>
+          <div class="mnext" id="mNext"><span class="mnext-label">Next</span> <span id="mNextText"></span></div>
+          <div class="mprog">
+            <span id="mPos">0:00</span>
+            <div class="bar"><div class="fill" id="mFill"></div></div>
+            <span id="mDur">0:00</span>
+          </div>
+          <div class="mctl">
+            <button type="button" class="mbtn like" id="mLike" data-act="like" aria-label="Like"><svg viewBox="0 0 24 24"><path d="M12 20.3l-1.3-1.2C5.6 14.5 2.5 11.7 2.5 8.2 2.5 5.4 4.7 3.3 7.4 3.3c1.6 0 3.1.7 4.6 2.2 1.5-1.5 3-2.2 4.6-2.2 2.7 0 4.9 2.1 4.9 4.9 0 3.5-3.1 6.3-8.2 10.9z"/></svg></button>
+            <button type="button" class="mbtn" data-act="previous" aria-label="Previous"><svg viewBox="0 0 24 24"><path d="M6 5h2.4v14H6zM19 5v14L9 12z"/></svg></button>
+            <button type="button" class="mbtn play" id="mPlay" data-act="toggle" aria-label="Play or pause"><svg viewBox="0 0 24 24"><path class="ic-play" d="M8 5v14l11-7z"/><path class="ic-pause" d="M6.5 5h4v14h-4zM13.5 5h4v14h-4z"/></svg></button>
+            <button type="button" class="mbtn" data-act="next" aria-label="Next"><svg viewBox="0 0 24 24"><path d="M15.6 5H18v14h-2.4zM5 5v14l10-7z"/></svg></button>
+            <span class="mbtn spacer"></span>
+          </div>
+          <div class="mtoast" id="mToast" hidden></div>
+        </div>
+
+        <!-- Screen 3: clock and weather (dimmed at night) -->
+        <div class="view" id="viewClock" hidden>
+          <div class="ctime"><span id="cTime">--:--</span><small id="cAmPm"></small></div>
+          <div class="cdate" id="cDate"></div>
+          <div class="cweather" id="cWeather">
+            <span class="wicon" id="wIcon"></span>
+            <span class="wtemp" id="wTemp">--°</span>
+            <span class="wtext"><span id="wText"></span><span id="wMore"></span></span>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="usb"></div>
+  </div>
+
+  <aside class="panel">
+    <h1>Bus board mock</h1>
+    <p class="sub">What the 2.8&Prime; ESP32 screen will show. Real ETS data, refreshed every 20&nbsp;s.</p>
+
+    <label>Screen
+      <select id="screenMode">
+        <option value="auto">Auto (by time of day)</option>
+        <option value="bus">Bus times</option>
+        <option value="music">Now playing</option>
+        <option value="clock">Clock and weather</option>
+      </select>
+    </label>
+    <p class="hint" id="screenNow"></p>
+
+    <fieldset id="schedule">
+      <legend>Auto schedule</legend>
+      <label>Bus times
+        <span class="row"><input type="time" id="busFrom"> to <input type="time" id="busTo"></span>
+      </label>
+      <label class="check"><input type="checkbox" id="busWeekdays"> Weekdays only</label>
+      <label>Screen dimmed
+        <span class="row"><input type="time" id="nightFrom"> to <input type="time" id="nightTo"></span>
+      </label>
+      <p class="hint">Other times: now playing when music is on, otherwise the clock. Tap the screen to switch for 2 minutes.</p>
+    </fieldset>
+
+    <label>Walk to the stop
+      <span class="row"><input type="number" id="walk" min="0" max="30" value="5"> min</span>
+    </label>
+
+    <label>Direction
+      <select id="direction">
+        <option value="0">Direction 0</option>
+        <option value="1">Direction 1</option>
+        <option value="all">Both</option>
+      </select>
+    </label>
+
+    <label>Preview another time
+      <span class="row">
+        <input type="datetime-local" id="at">
+        <button type="button" id="atClear">Now</button>
+      </span>
+    </label>
+
+    <label class="check"><input type="checkbox" id="actual"> Actual size</label>
+
+    <p class="note" id="note"></p>
+
+    <fieldset id="spotify">
+      <legend>Spotify</legend>
+      <label class="check"><input type="checkbox" id="musicButtons"> Show music buttons</label>
+      <p class="hint">Off gives the album art and song title more room.</p>
+      <p class="hint" id="spStatus">Checking…</p>
+      <div id="spSetup" hidden>
+        <label>Client ID
+          <span class="row"><input type="text" id="spClientId" spellcheck="false" autocomplete="off"><button type="button" id="spSave">Save</button></span>
+        </label>
+        <p class="hint">From your app at developer.spotify.com/dashboard. Set its redirect URI to <code id="spRedirect"></code>.</p>
+        <a class="button" id="spConnect" href="/spotify/login" hidden>Connect Spotify</a>
+      </div>
+      <a class="button" id="spReconnect" href="/spotify/login" hidden>Reconnect Spotify</a>
+      <button type="button" id="spDisconnect" hidden>Disconnect</button>
+    </fieldset>
+  </aside>
+</main>
+<script src="app.js"></script>
+</body>
+</html>

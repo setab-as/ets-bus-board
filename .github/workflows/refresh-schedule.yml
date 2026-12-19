@@ -1,0 +1,27 @@
+# Rebuilds the Vercel deployment once a month, so it picks up ETS's latest
+# schedule (the build runs build_schedule.py). Needs a Vercel deploy hook URL
+# in the repository secret VERCEL_DEPLOY_HOOK; without it this does nothing.
+# Run it by hand from the Actions tab too.
+name: Refresh bus schedule
+
+on:
+  schedule:
+    - cron: "17 9 1 * *"   # 09:17 UTC on the 1st of each month
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger a Vercel rebuild
+        env:
+          HOOK: ${{ secrets.VERCEL_DEPLOY_HOOK }}
+        run: |
+          if [ -z "$HOOK" ]; then
+            echo "No VERCEL_DEPLOY_HOOK secret set; skipping."
+            exit 0
+          fi
+          curl -fsS -X POST "$HOOK" > /dev/null
+          echo "Vercel rebuild started."

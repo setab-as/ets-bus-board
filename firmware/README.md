@@ -1,0 +1,76 @@
+# Board firmware
+
+For the ELEGOO 2.8" ESP32 display (E32R28T, a "Cheap Yellow Display" type board).
+
+- `bus_board/`: the real thing. Bus times, clock and weather from the cloud server, and
+  Spotify's Now Playing (`music.ino`), switching by time of day like the mock. A tap goes
+  bus times -> Now Playing -> clock for 2 minutes. Music that is playing also beats the
+  night clock.
+- `spotify_login.py`: gives the board its own Spotify sign-in (run once).
+- `screen_test/`: colour bars and a touch dot, for checking the hardware.
+
+## Setup (once)
+
+1. Install [Arduino CLI](https://arduino.github.io/arduino-cli/), then:
+
+   ```
+   arduino-cli config add board_manager.additional_urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
+   arduino-cli core install esp32:esp32@3.3.12
+   arduino-cli lib install TFT_eSPI@2.5.43 XPT2046_Touchscreen ArduinoJson TJpg_Decoder "Adafruit GFX Library" U8g2_for_Adafruit_GFX
+   ```
+
+   On Windows, keep Arduino's folders on a path without spaces (`C:\arduino\...`):
+   some ESP32 build steps break on a space in the user folder name.
+
+2. Copy `bus_board/secrets.example.h` to `bus_board/secrets.h` and fill it in:
+   Wi-Fi, your Vercel address (`API_BASE`), the board key and an update password.
+   Git ignores `secrets.h`.
+
+3. For Now Playing: stop the mock server, then run `python firmware/spotify_login.py`
+   and approve the board in the browser. It adds the board's Spotify sign-in to
+   `secrets.h`. Without it, the music screen stays off.
+
+## Build and upload over USB
+
+```
+arduino-cli compile --fqbn esp32:esp32:esp32:PartitionScheme=min_spiffs --build-path C:\arduino\build\bus_board bus_board
+arduino-cli upload -p COM3 --fqbn esp32:esp32:esp32:PartitionScheme=min_spiffs --input-dir C:\arduino\build\bus_board
+```
+
+`min_spiffs` gives the program 1.9 MB with room for Wi-Fi updates. Keep it: the
+memory layout can only be changed over USB.
+
+## Upload over Wi-Fi
+
+After the first USB upload, the board takes updates over Wi-Fi (Windows Firewall has
+to allow `espota.exe` on private networks). Use the `OTA_PASSWORD` from `secrets.h`:
+
+```
+<Arduino data folder>\packages\esp32\hardware\esp32\3.3.12\tools\espota.exe -i <board IP> -p 3232 --auth=<OTA_PASSWORD> -f C:\arduino\build\bus_board\bus_board.ino.bin
+```
+
+The board prints its IP on the USB serial log at start-up.
+
+## Log over Wi-Fi
+
+The board also sends its log to port 23 on your home network, so you can check
+it while it's on the wall: `telnet <board IP>` (or any TCP client). It shows
+fetch results, memory, and why the board last restarted. Nothing secret is
+logged. Typing `art` sends the stored album cover as hex rows.
+
+## Display and memory notes
+
+The screen only shows the right colours with TFT_eSPI's `ILI9341_2` driver (see
+`build_opt.h`). LovyanGFX and the plain ILI9341/ST7789 drivers gave shifted colours.
+
+Memory is tight (no PSRAM): HTTPS needs about 50 KB free. The screen is drawn in
+320x40 strips and the album art buffer is 140x140, which leaves ~110 KB free. Drawing
+in taller strips or keeping a bigger art buffer makes every fetch fail with
+"SSL - Memory allocation failed".
+
+Settings that aren't secret (direction, walk time, screen schedule, brightness, time
+zone) are in `bus_board/config.h`. Alberta is on UTC-6 all year.
+
+Song titles in Korean, Japanese or Chinese are drawn with the GNU Unifont pixel
+fonts from U8g2_for_Adafruit_GFX (`wide_text.ino`): every common Hangul syllable,
+kana, about 3,450 kanji and 900 more simplified Chinese characters.

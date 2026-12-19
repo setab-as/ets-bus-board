@@ -1,0 +1,13 @@
+.venv/
+__pycache__/
+*.pyc
+data/spotify.json
+
+# Your stop's schedule: made by build_schedule.py (on Vercel, at every deploy)
+data/schedule.json
+
+# Private key for the cloud API (paste into Vercel as BOARD_KEY; the board will use it too)
+board_key.txt
+
+# Board Wi-Fi password and keys
+firmware/**/secrets.h

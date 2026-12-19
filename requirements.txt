@@ -1,0 +1,7 @@
+gtfs-realtime-bindings  # decodes ETS's live feed (optional: without it the board shows the schedule)
+tzdata                  # Edmonton time zone data for Python on Windows
+# Now Playing from the Spotify app on this PC (Windows only, optional)
+winrt-runtime; sys_platform == "win32"
+winrt-Windows.Foundation; sys_platform == "win32"
+winrt-Windows.Media.Control; sys_platform == "win32"
+winrt-Windows.Storage.Streams; sys_platform == "win32"

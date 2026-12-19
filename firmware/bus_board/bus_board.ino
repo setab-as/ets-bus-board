@@ -1,0 +1,830 @@
+// ETS bus board for the ELEGOO 2.8" ESP32 display (E32R28T).
+//
+// The same screens as the web mock (static/), drawn on the board:
+//   - Bus times: next bus countdown, the next three, and a "when to leave" bar
+//   - Clock: time, date and Edmonton weather over a background for the weather
+//   - Now Playing: what's on Spotify (music.ino), when something is playing
+//   - Night: the clock, dimmed
+// Screens switch by time of day (config.h); a tap switches for 2 minutes.
+//
+// Data comes from the cloud server (API_BASE) over HTTPS, fetched on the
+// other CPU core so drawing never stalls. Updates can go over Wi-Fi (OTA).
+
+#include <ArduinoJson.h>
+#include <ArduinoOTA.h>
+#include <HTTPClient.h>
+#include <Preferences.h>
+#include <SPI.h>
+#include <TFT_eSPI.h>
+#include <TJpg_Decoder.h>
+#include <WiFi.h>
+#include <WiFiClientSecure.h>
+#include <XPT2046_Touchscreen.h>
+#include <time.h>
+
+#include "certs.h"
+#include "config.h"
+#include "secrets.h"
+#include "types.h"
+
+#ifndef SPOTIFY_CLIENT_ID  // no Spotify sign-in yet: the music screen stays off
+#define SPOTIFY_CLIENT_ID ""
+#endif
+#ifndef SPOTIFY_REFRESH_TOKEN
+#define SPOTIFY_REFRESH_TOKEN ""
+#endif
+
+// ------------------------------------------------------------- hardware --
+const int W = 320, H = 240;
+const int BL_PIN = 21;
+TFT_eSPI tft;
+TFT_eSprite band(&tft);  // one strip of the screen, drawn off-screen then pushed
+const int BAND_H = 40;  // 320x40 strip: 25 KB, leaves room for HTTPS
+SPIClass touchSpi(VSPI);
+XPT2046_Touchscreen touch(33, 36);  // CS, IRQ
+
+// --------------------------------------------------------------- colours --
+uint16_t c565(uint32_t hex) { return tft.color565(hex >> 16, (hex >> 8) & 255, hex & 255); }
+uint32_t lerpHex(uint32_t a, uint32_t b, float t) {
+  t = constrain(t, 0.f, 1.f);
+  int r = ((a >> 16) & 255) + (((int)((b >> 16) & 255) - (int)((a >> 16) & 255)) * t);
+  int g = ((a >> 8) & 255) + (((int)((b >> 8) & 255) - (int)((a >> 8) & 255)) * t);
+  int bl = (a & 255) + (((int)(b & 255) - (int)(a & 255)) * t);
+  return (r << 16) | (g << 8) | bl;
+}
+
+const uint32_t INK = 0xF4F6F8, MUTED = 0x8A94A0, SECOND = 0xC9D1D9, LABEL = 0xA9ADB2;
+const uint32_t GO = 0x1F9D55, GO_BG = 0x123D27, READY = 0xE0A800, READY_BG = 0x4A3B05;
+const uint32_t NOW_C = 0xE5383B, NOW_DIM = 0x8F1719, IDLE = 0x2A3038, LIVE_C = 0x1ED760;
+
+const Grad BUS_BG = {0x1C232C, 0x0A0C0F, 0.62f, 0x0A0C0F};
+uint32_t gradAt(const Grad &g, int y) {
+  float t = y / float(H - 1);
+  return t <= g.stop ? lerpHex(g.top, g.mid, t / g.stop) : lerpHex(g.mid, g.bottom, (t - g.stop) / (1 - g.stop));
+}
+
+// ------------------------------------------------------------------ data --
+
+extern TaskHandle_t loopTaskHandle;  // Arduino's loop task (for the stack check)
+
+// Log to USB serial and to anyone connected on port 23 of the home network
+// (e.g. `telnet bus-board.local`), so the board can be checked on the wall.
+// Nothing secret is logged.
+WiFiServer logServer(23);
+WiFiClient logClient;
+SemaphoreHandle_t logLock;
+void logf(const char *fmt, ...) {
+  char buf[256];
+  va_list ap;
+  va_start(ap, fmt);
+  vsnprintf(buf, sizeof buf, fmt, ap);
+  va_end(ap);
+  Serial.print(buf);
+  if (!logLock) return;
+  xSemaphoreTake(logLock, portMAX_DELAY);
+  if (logClient && logClient.connected()) logClient.print(buf);
+  xSemaphoreGive(logLock);
+}
+SemaphoreHandle_t dataLock;
+BusData busShared;      // written by the fetch task
+Weather wxShared;
+volatile bool dataChanged = true;
+volatile bool wantBusSoon = true;  // set by the screen logic: fetch often
+volatile uint32_t musicEvery = 0;  // how often to check Spotify (0 = don't)
+
+char statusBuf[48] = "Connecting to Wi-Fi";  // shown when there's no data
+void setStatus(const String &msg) {
+  xSemaphoreTake(dataLock, portMAX_DELAY);
+  strlcpy(statusBuf, msg.c_str(), sizeof statusBuf);
+  xSemaphoreGive(dataLock);
+}
+String getStatus() {
+  xSemaphoreTake(dataLock, portMAX_DELAY);
+  String s = statusBuf;
+  xSemaphoreGive(dataLock);
+  return s;
+}
+
+String fmtTime(time_t t) {
+  struct tm lt;
+  localtime_r(&t, &lt);
+  int h = lt.tm_hour % 12;
+  char buf[16];
+  snprintf(buf, sizeof buf, "%d:%02d %s", h ? h : 12, lt.tm_min, lt.tm_hour < 12 ? "AM" : "PM");
+  return buf;
+}
+bool sameDay(time_t a, time_t b) {
+  struct tm x, y;
+  localtime_r(&a, &x);
+  localtime_r(&b, &y);
+  return x.tm_yday == y.tm_yday && x.tm_year == y.tm_year;
+}
+bool clockSet() { return time(nullptr) > 1700000000; }
+
+String shorten(String s) {
+  s.replace("Street", "St");
+  s.replace("Road", "Rd");
+  s.replace("Avenue", "Ave");
+  return s;
+}
+uint32_t parseHex(const char *s, uint32_t fallback) {
+  if (!s || s[0] != '#') return fallback;
+  return strtoul(s + 1, nullptr, 16);
+}
+
+bool getJson(const String &path, JsonDocument &doc) {
+  WiFiClientSecure client;
+  client.setCACert(ROOT_CAS);
+  HTTPClient http;
+  http.setTimeout(10000);
+  http.setConnectTimeout(10000);
+  if (!http.begin(client, String(API_BASE) + path)) return false;
+  int code = http.GET();
+  if (code != 200) {
+    char tlsErr[80] = "";
+    client.lastError(tlsErr, sizeof tlsErr);
+    // Log the path without its query string, which holds the board key.
+    logf("GET %s -> %d (%s) heap %u, largest block %u\n", path.substring(0, path.indexOf('?')).c_str(), code,
+                  tlsErr, ESP.getFreeHeap(), ESP.getMaxAllocHeap());
+    http.end();
+    setStatus(code == 403 ? "Board key rejected" : code < 0 ? "Can't reach the server" : "Server error " + String(code));
+    return false;
+  }
+  String body = http.getString();
+  http.end();
+  DeserializationError err = deserializeJson(doc, body);
+  if (err) logf("JSON error: %s\n", err.c_str());
+  return !err;
+}
+
+bool fetchBus() {
+  JsonDocument d;
+  if (!getJson(String("/api/departures?direction=") + DIRECTION + "&key=" + BOARD_KEY, d)) return false;
+  BusData b;
+  b.ok = true;
+    JsonObject r = d["route"];
+  b.route = (const char *)(r["short_name"] | "");
+  b.routeColor = parseHex(r["color"].as<const char *>(), 0xF37727);
+  b.routeText = parseHex(r["text_color"].as<const char *>(), 0x000000);
+  b.stop = shorten(String((const char *)(d["stop"]["name"] | ""))) + "   #" + (const char *)(d["stop"]["id"] | "");
+  String dest = "";
+  for (JsonObject x : d["departures"].as<JsonArray>()) {
+    if (b.n >= 6) break;
+    Departure &dep = b.deps[b.n++];
+    dep.expected = x["expected"];
+    dep.scheduled = x["scheduled"];
+    dep.realtime = x["realtime"];
+    dep.cancelled = x["cancelled"];
+    if (dest == "") dest = (const char *)(x["headsign"] | "");
+  }
+  if (dest == "") dest = (const char *)(r["long_name"] | "");
+  dest.replace(b.route, "");
+  dest.replace("Express", "");
+  dest.trim();
+  dest.toUpperCase();
+  xSemaphoreTake(dataLock, portMAX_DELAY);
+  if (dest == "" || b.n == 0) dest = busShared.dest;  // keep the last good name
+  b.dest = dest;
+  busShared = b;
+  dataChanged = true;
+  xSemaphoreGive(dataLock);
+  return true;
+}
+
+bool fetchWeather() {
+  JsonDocument d;
+  if (!getJson(String("/api/weather?key=") + BOARD_KEY, d)) return false;
+  if (!d["error"].isNull()) return false;
+  Weather w;
+  w.ok = true;
+  w.temp = d["temp"];
+  w.feels = d["feels"];
+  w.code = d["code"];
+  w.high = d["high"];
+  w.low = d["low"];
+  w.isDay = d["is_day"];
+  w.text = (const char *)(d["text"] | "");
+  xSemaphoreTake(dataLock, portMAX_DELAY);
+  wxShared = w;
+  dataChanged = true;
+  xSemaphoreGive(dataLock);
+  return true;
+}
+
+// Runs on core 0: keeps Wi-Fi up and the data fresh.
+void fetchTask(void *) {
+  uint32_t lastBus = 0, lastWx = 0, offlineSince = millis();
+  bool firstBus = true, firstWx = true;
+  for (;;) {
+    if (WiFi.status() != WL_CONNECTED) {
+      setStatus(millis() - offlineSince > 20000 ? String("Can't join ") + WIFI_SSID : String("Connecting to Wi-Fi"));
+      vTaskDelay(pdMS_TO_TICKS(500));
+      continue;
+    }
+    offlineSince = millis();
+    if (!clockSet()) {
+      setStatus("Setting the clock");
+      vTaskDelay(pdMS_TO_TICKS(500));
+      continue;
+    }
+    uint32_t now = millis();
+    uint32_t busEvery = wantBusSoon ? BUS_REFRESH_ACTIVE : BUS_REFRESH_IDLE;
+    if (firstBus || now - lastBus >= busEvery) {
+      if (fetchBus()) setStatus("");
+      firstBus = false;
+      lastBus = millis();
+    }
+    if (firstWx || now - lastWx >= WEATHER_REFRESH) {
+      fetchWeather();
+      firstWx = false;
+      lastWx = millis();
+    }
+    spotifyTick(musicEvery);
+    static uint32_t lastDiag = 0;
+    if (millis() - lastDiag > 30000) {  // diagnostics: stack headroom and art checksum
+      lastDiag = millis();
+      logf("diag: up %lu min, fetch stack free %u, loop stack free %u, heap %u, largest block %u, art sum %08x\n",
+           millis() / 60000, (unsigned)uxTaskGetStackHighWaterMark(nullptr), (unsigned)uxTaskGetStackHighWaterMark(loopTaskHandle),
+           ESP.getFreeHeap(), ESP.getMaxAllocHeap(), (unsigned)artChecksum());
+    }
+    vTaskDelay(pdMS_TO_TICKS(250));
+  }
+}
+
+// --------------------------------------------------------------- drawing --
+// Each frame is drawn as horizontal strips into `band`, then pushed, so the
+// screen never shows a half-drawn frame.
+int bandY = 0, bandHeight = 0;
+void beginBand(int y0, int h, const Grad &g) {
+  bandY = y0;
+  bandHeight = h;
+  for (int y = 0; y < h; y++) band.drawFastHLine(0, y, W, c565(gradAt(g, y0 + y)));
+}
+void endBand() { band.pushSprite(0, bandY, 0, 0, W, bandHeight); }
+int by(int screenY) { return screenY - bandY; }  // screen y -> band y
+
+void text(const String &s, int x, int y, uint32_t col, const GFXfont *f, uint8_t datum) {
+  band.setFreeFont(f);
+  band.setTextColor(c565(col));
+  band.setTextDatum(datum);
+  band.drawString(s, x, by(y));
+}
+void degree(int x, int y, int r, uint32_t col) {  // the ° sign, which the fonts lack
+  band.drawCircle(x, by(y), r, c565(col));
+  if (r > 2) band.drawCircle(x, by(y), r - 1, c565(col));
+}
+
+// ---- bus times ----
+void drawBus(const BusData &b, time_t now, uint32_t ms) {
+  String st = getStatus();
+  // Which bus is next, and which can I still catch?
+  Departure up[6];
+  int n = 0;
+  for (int i = 0; i < b.n; i++)
+    if ((b.deps[i].expected - now) / 60.0 > -0.5) up[n++] = b.deps[i];
+  int next = -1, target = -1;
+  for (int i = 0; i < n; i++) {
+    if (up[i].cancelled) continue;
+    if (next < 0) next = i;
+    if (target < 0 && (up[i].expected - now) / 60.0 - WALK_MIN >= -0.25) target = i;
+  }
+
+  // Draw the whole screen strip by strip; each strip clips what falls outside it.
+  for (int y0 = 0; y0 < H; y0 += BAND_H) {
+    beginBand(y0, BAND_H, BUS_BG);
+    // Header + stop
+    band.setFreeFont(&FreeSansBold9pt7b);
+    int bw = band.textWidth(b.route) + 12;
+    band.fillRoundRect(8, by(5), bw, 19, 4, c565(b.routeColor));
+    text(b.route, 8 + bw / 2, 15, b.routeText, &FreeSansBold9pt7b, MC_DATUM);
+    text(b.dest, 16 + bw, 15, LABEL, &FreeSansBold9pt7b, ML_DATUM);
+    if (clockSet()) text(fmtTime(now), W - 8, 15, MUTED, &FreeSans9pt7b, MR_DATUM);
+    text(b.stop, 8, 37, SECOND, &FreeSans9pt7b, ML_DATUM);
+
+    // Hero: the next bus. Big number on the left, details to its right.
+    // Font 8 digits: 55 px wide, about 53 px tall. Font 6: 27 px wide, 36 tall.
+    const int base = 114;  // baseline of the big number
+    String sub, tag, note;
+    bool tagLive = false;
+    int x = 8;
+    band.setTextColor(c565(INK));
+    band.setTextDatum(L_BASELINE);
+    if (!b.ok || next < 0) {
+      band.setTextFont(8);
+      band.drawString("--", x, by(base));
+      x += band.textWidth("--");
+      sub = !b.ok ? (st == "" ? "Loading" : st) : "No buses soon";
+    } else {
+      const Departure &d = up[next];
+      float mins = (d.expected - now) / 60.0;
+      if (mins > SOON_WINDOW_MIN) {  // far off: show the clock time
+        String t = fmtTime(d.expected);
+        String hm = t.substring(0, t.length() - 3);
+        band.setTextFont(6);
+        band.drawString(hm, x, by(base));
+        x += band.textWidth(hm) + 5;
+        text(t.substring(t.length() - 2), x, base, MUTED, &FreeSansBold12pt7b, L_BASELINE);
+        band.setFreeFont(&FreeSansBold12pt7b);
+        x += band.textWidth("AM");
+        sub = sameDay(d.expected, now) ? "First bus today" : "First bus tmrw";
+      } else if (mins < 1) {
+        text("Due", x, base, INK, &FreeSansBold24pt7b, L_BASELINE);
+        band.setFreeFont(&FreeSansBold24pt7b);
+        x += band.textWidth("Due");
+        sub = "at " + fmtTime(d.expected);
+      } else {
+        String m = String((int)floor(mins));
+        band.setTextFont(8);
+        band.drawString(m, x, by(base));
+        x += band.textWidth(m) + 6;
+        text("min", x, base, MUTED, &FreeSansBold12pt7b, L_BASELINE);
+        band.setFreeFont(&FreeSansBold12pt7b);
+        x += band.textWidth("min");
+        sub = "at " + fmtTime(d.expected);
+      }
+      if (d.realtime) {
+        int diff = lround((d.expected - d.scheduled) / 60.0);
+        if (diff >= 2) note = String(diff) + " late";
+        if (diff <= -2) note = String(-diff) + " early";
+      }
+      tag = d.realtime ? "LIVE" : "SCHEDULED";
+      tagLive = d.realtime;
+    }
+    int colX = max(x + 16, 132);
+    text(sub, colX, 80, SECOND, &FreeSans9pt7b, ML_DATUM);
+    if (tag != "") {
+      uint32_t tc = tagLive ? LIVE_C : MUTED;
+      band.fillCircle(colX + 3, by(103), 3, c565(tc));
+      text(tag, colX + 12, 103, tc, &FreeSansBold9pt7b, ML_DATUM);
+      if (note != "") {
+        band.setFreeFont(&FreeSansBold9pt7b);
+        text(note, colX + 22 + band.textWidth(tag), 103, READY, &FreeSansBold9pt7b, ML_DATUM);
+      }
+    }
+
+    // The next three
+    int row = 0;
+    for (int i = 0; i < n && row < 3; i++) {
+      if (i == next) continue;
+      int y = 122 + row * 25;
+      band.drawFastHLine(8, by(y), W - 16, c565(lerpHex(gradAt(BUS_BG, y), 0xFFFFFF, 0.07f)));
+      const Departure &d = up[i];
+      float mins = (d.expected - now) / 60.0;
+      String left = fmtTime(d.expected) + (sameDay(d.expected, now) ? "" : " tmrw") + (d.cancelled ? "  cancelled" : "");
+      uint32_t col = d.cancelled ? MUTED : INK;
+      text(left, 8, y + 13, col, &FreeSans9pt7b, ML_DATUM);
+      if (d.cancelled) {
+        band.setFreeFont(&FreeSans9pt7b);
+        band.drawFastHLine(8, by(y + 13), band.textWidth(fmtTime(d.expected)), c565(MUTED));
+      } else if (mins <= SOON_WINDOW_MIN) {
+        text(String((int)floor(mins)) + " min", W - 8, y + 13, MUTED, &FreeSans9pt7b, MR_DATUM);
+      }
+      row++;
+    }
+
+    // The "when do I leave?" bar
+    uint32_t bg = IDLE, fill = IDLE, fg = INK;
+    float frac = 0;
+    String msg;
+    if (!b.ok || !clockSet()) {
+      msg = st == "" ? "Loading" : st;
+    } else if (target < 0 || (up[target].expected - now) / 60.0 > SOON_WINDOW_MIN) {
+      msg = "No rush";
+    } else {
+      int leaveIn = floor((up[target].expected - now) / 60.0 - WALK_MIN);
+      frac = constrain((20 - leaveIn) / 20.0, 0.04, 1.0);
+      String missed = target != next ? "Missed " + fmtTime(up[next].expected) + ", " : "";
+      if (leaveIn <= 1) {
+        bool flash = (ms / 500) % 2;
+        bg = fill = flash ? NOW_DIM : NOW_C;
+        frac = 1;
+        msg = missed + "LEAVE NOW";
+      } else if (leaveIn <= 5) {
+        bg = READY_BG, fill = READY, fg = 0x1A1400;
+        msg = missed + (missed == "" ? "Get ready, leave in " : "leave in ") + String(leaveIn) + " min";
+      } else {
+        bg = GO_BG, fill = GO;
+        msg = missed + (missed == "" ? "Leave in " : "leave in ") + String(leaveIn) + " min";
+      }
+    }
+    int bx = 8, byy = 202, bwid = W - 16, bh = 30;
+    band.fillRoundRect(bx, by(byy), bwid, bh, 6, c565(bg));
+    if (frac > 0) {
+      int fw = max(12, (int)(bwid * frac));
+      band.fillRoundRect(bx, by(byy), fw, bh, 6, c565(fill));
+      if (fw < bwid - 6) band.fillRect(bx + fw - 6, by(byy), 6, bh, c565(fill));  // square right edge
+    }
+    text(msg, W / 2, byy + bh / 2, fg, &FreeSansBold9pt7b, MC_DATUM);
+    endBand();
+  }
+}
+
+// ---- clock and weather ----
+Kind kindOf(const Weather &w) {
+  if (!w.ok) return K_NONE;
+  int c = w.code;
+  if (c <= 1) return K_CLEAR;
+  if (c == 2) return K_PARTLY;
+  if (c == 3) return K_CLOUDY;
+  if (c == 45 || c == 48) return K_FOG;
+  if ((c >= 71 && c <= 77) || c == 85 || c == 86) return K_SNOW;
+  if (c >= 95) return K_STORM;
+  return K_RAIN;
+}
+
+Grad skyFor(Kind k, bool day) {
+  switch (k) {
+    case K_CLEAR: case K_PARTLY:
+      return day ? Grad{0x17508F, 0x2F74B8, 0.6f, 0x5D9CD4} : Grad{0x050914, 0x0D1630, 0.7f, 0x18254A};
+    case K_CLOUDY: return day ? Grad{0x36404B, 0x4B5561, 0.6f, 0x5C6672} : Grad{0x14181E, 0x20262F, 0.6f, 0x2A313B};
+    case K_FOG: return day ? Grad{0x4F5862, 0x6D7681, 0.6f, 0x848C96} : Grad{0x1D2228, 0x2D333B, 0.6f, 0x3A4049};
+    case K_RAIN: return Grad{0x1B2530, 0x2A3846, 0.6f, 0x34465A};
+    case K_STORM: return Grad{0x0F131B, 0x1B212D, 0.6f, 0x252D3C};
+    case K_SNOW: return day ? Grad{0x4B5D72, 0x6A7E94, 0.6f, 0x8597AB} : Grad{0x141B26, 0x222C3B, 0.6f, 0x2E3A4C};
+    default: return BUS_BG;
+  }
+}
+
+uint32_t hash32(uint32_t x) {
+  x ^= x >> 16; x *= 0x7feb352d; x ^= x >> 15; x *= 0x846ca68b; x ^= x >> 16;
+  return x;
+}
+
+// Soft blob: concentric ellipses fading out (alpha 0..1 at the centre).
+void blob(const Grad &g, int cx, int cy, int rx, int ry, uint32_t col, float alpha) {
+  for (int i = 8; i >= 1; i--) {
+    float f = i / 8.0f;
+    int y = cy;
+    uint32_t c = lerpHex(gradAt(g, y), col, alpha * (1 - f) * 1.2f);
+    band.fillEllipse(cx, by(cy), rx * f, ry * f, c565(c));
+  }
+}
+
+void drawSkyDecor(Kind k, bool day, const Grad &g, float t) {
+  if ((k == K_CLEAR || k == K_PARTLY) && day) {
+    for (int r = 110; r > 0; r -= 6) {  // sun glow, top right
+      float a = 0.55f * (1 - r / 110.0f);
+      band.fillCircle(282, by(19), r, c565(lerpHex(gradAt(g, 19 + r / 2), 0xFFE296, a)));
+    }
+  }
+  if ((k == K_CLEAR || k == K_PARTLY) && !day) {  // stars
+    static const uint8_t sx[] = {12, 27, 41, 58, 69, 83, 91, 7, 35, 50, 76, 18};
+    static const uint8_t sy[] = {18, 62, 9, 33, 78, 22, 55, 84, 90, 70, 44, 40};
+    for (int i = 0; i < 12; i++) {
+      float tw = 0.55f + 0.45f * sinf(t * 0.6f + i);
+      int x = sx[i] * W / 100, y = sy[i] * H / 100;
+      band.drawPixel(x, by(y), c565(lerpHex(gradAt(g, y), 0xFFFFFF, tw)));
+      if (i % 3 == 0) band.drawPixel(x + 1, by(y), c565(lerpHex(gradAt(g, y), 0xDFE8FF, tw * 0.6f)));
+    }
+  }
+  if (k == K_PARTLY || k == K_CLOUDY) {  // drifting clouds
+    float a = k == K_CLOUDY ? 0.18f : (day ? 0.45f : 0.15f);
+    static const int cxs[] = {40, 120, 200, 275}, cys[] = {52, 29, 72, 38}, rxs[] = {70, 90, 60, 80}, rys[] = {22, 26, 18, 24};
+    int shift = (int)(t * 3) % (W * 2);
+    for (int i = 0; i < 4; i++) {
+      int x = ((cxs[i] * 2 - shift) % (W * 2) + W * 2) % (W * 2) - 80;
+      blob(g, x, cys[i], rxs[i], rys[i], 0xFFFFFF, a);
+    }
+  }
+  if (k == K_FOG) {
+    for (int y = 30; y < H; y += 46) {
+      for (int dy = -8; dy <= 8; dy++) {
+        float a = 0.1f * (1 - abs(dy) / 9.0f);
+        band.drawFastHLine(0, by(y + dy), W, c565(lerpHex(gradAt(g, y + dy), 0xFFFFFF, a)));
+      }
+    }
+  }
+  if (k == K_RAIN || k == K_STORM) {
+    for (int i = 0; i < 46; i++) {
+      uint32_t h = hash32(i * 7 + 1);
+      float speed = 200 + (h % 80);
+      int x0 = h % (W + 60);
+      float y = fmodf((h >> 8) % (H + 20) + t * speed, H + 20) - 10;
+      int x = x0 - (int)(y * 0.21f);
+      uint32_t c = lerpHex(gradAt(g, (int)y), 0xBED7F0, 0.45f);
+      band.drawLine(x, by((int)y), x + 2, by((int)y + 8), c565(c));
+    }
+  }
+  if (k == K_SNOW) {
+    for (int i = 0; i < 42; i++) {
+      uint32_t h = hash32(i * 13 + 5);
+      float speed = 12 + (h % 18);
+      float y = fmodf((h >> 8) % (H + 10) + t * speed, H + 10) - 5;
+      int x = (h % W) + (int)(sinf(t * 0.8f + i) * 4);
+      float a = 0.6f + (h % 40) / 100.0f;
+      uint16_t c = c565(lerpHex(gradAt(g, (int)y), 0xFFFFFF, a));
+      if (h % 3 == 0) band.fillCircle(x, by((int)y), 1, c);
+      else band.drawPixel(x, by((int)y), c);
+    }
+  }
+}
+
+// Little weather icons, about 30 px across, centred on (cx, cy).
+void cloudShape(int cx, int cy, uint32_t col) {
+  uint16_t c = c565(col);
+  band.fillCircle(cx - 6, by(cy + 2), 6, c);
+  band.fillCircle(cx + 1, by(cy - 3), 8, c);
+  band.fillCircle(cx + 9, by(cy + 2), 6, c);
+  band.fillRect(cx - 6, by(cy + 2), 16, 7, c);
+}
+void drawIcon(Kind k, bool day, int cx, int cy, uint32_t bgCol) {
+  uint16_t sun = c565(0xFFD34D);
+  switch (k) {
+    case K_CLEAR:
+      if (day) {
+        band.fillCircle(cx, by(cy), 7, sun);
+        for (int i = 0; i < 8; i++) {
+          float a = i * PI / 4;
+          band.drawLine(cx + cosf(a) * 10, by(cy + sinf(a) * 10), cx + cosf(a) * 13, by(cy + sinf(a) * 13), sun);
+        }
+      } else {
+        band.fillCircle(cx, by(cy), 9, c565(0xF2EDC8));
+        band.fillCircle(cx + 5, by(cy - 4), 8, c565(bgCol));
+      }
+      break;
+    case K_PARTLY:
+      if (day) band.fillCircle(cx - 5, by(cy - 5), 7, sun);
+      else {
+        band.fillCircle(cx - 5, by(cy - 5), 7, c565(0xF2EDC8));
+        band.fillCircle(cx - 1, by(cy - 9), 6, c565(bgCol));
+      }
+      cloudShape(cx + 2, cy + 3, 0xE6EBF0);
+      break;
+    case K_CLOUDY: cloudShape(cx, cy, 0xD5DCE3); break;
+    case K_FOG:
+      for (int i = 0; i < 3; i++) band.fillRoundRect(cx - 12 + (i % 2) * 3, by(cy - 7 + i * 6), 22, 3, 1, c565(0xD5DCE3));
+      break;
+    case K_RAIN: case K_STORM:
+      cloudShape(cx, cy - 4, k == K_STORM ? 0x9AA4B0 : 0xD5DCE3);
+      if (k == K_STORM) band.fillTriangle(cx + 1, by(cy + 2), cx - 4, by(cy + 11), cx + 2, by(cy + 9), sun);
+      else
+        for (int i = 0; i < 3; i++) band.drawLine(cx - 6 + i * 6, by(cy + 7), cx - 8 + i * 6, by(cy + 12), c565(0x7FB8F0));
+      break;
+    case K_SNOW:
+      cloudShape(cx, cy - 4, 0xE6EBF0);
+      for (int i = 0; i < 3; i++) band.fillCircle(cx - 6 + i * 6, by(cy + 10 + (i % 2) * 2), 1, c565(0xFFFFFF));
+      break;
+    default: break;
+  }
+}
+
+void drawClock(const Weather &w, time_t now, bool night, float t) {
+  String st = getStatus();
+  Kind k = night ? K_NONE : kindOf(w);
+  Grad g = night ? Grad{0x000000, 0x000000, 0.5f, 0x000000} : skyFor(k, w.isDay);
+  struct tm lt;
+  localtime_r(&now, &lt);
+  int h12 = lt.tm_hour % 12;
+  char hm[8];
+  snprintf(hm, sizeof hm, "%d:%02d", h12 ? h12 : 12, lt.tm_min);
+  char date[40];
+  strftime(date, sizeof date, "%A, %B %e", &lt);
+  String dateS = date;
+  dateS.replace("  ", " ");
+  bool hasWx = !night && w.ok;
+  int base = hasWx ? 100 : 128;  // baseline of the big time (digits ~53 px tall)
+
+  for (int y0 = 0; y0 < H; y0 += BAND_H) {
+    beginBand(y0, BAND_H, g);
+    if (k != K_NONE) drawSkyDecor(k, w.isDay, g, t);
+    if (!clockSet()) {
+      text(st == "" ? "Setting the clock" : st, W / 2, H / 2, INK, &FreeSansBold12pt7b, MC_DATUM);
+      endBand();
+      continue;
+    }
+    // time + AM/PM, centred together
+    band.setTextFont(8);
+    int tw = band.textWidth(hm);
+    band.setFreeFont(&FreeSansBold12pt7b);
+    int aw = band.textWidth(lt.tm_hour < 12 ? "AM" : "PM");
+    int x = (W - tw - 6 - aw) / 2;
+    band.setTextFont(8);
+    band.setTextDatum(L_BASELINE);
+    band.setTextColor(c565(night ? SECOND : INK));
+    band.drawString(hm, x, by(base));
+    text(lt.tm_hour < 12 ? "AM" : "PM", x + tw + 6, base, night ? MUTED : 0xD8DDE2, &FreeSansBold12pt7b, L_BASELINE);
+    text(dateS, W / 2, base + 28, night ? MUTED : 0xE3E7EB, &FreeSans12pt7b, MC_DATUM);
+
+    if (hasWx) {
+      int wy = base + 82;  // centre line of the weather row
+      String temp = String(w.temp);
+      band.setFreeFont(&FreeSansBold18pt7b);
+      int tempW = band.textWidth(temp);
+      String l1 = w.text;
+      String l2 = "Feels " + String(w.feels) + "   H " + String(w.high) + "  L " + String(w.low);
+      band.setFreeFont(&FreeSans9pt7b);
+      int lw = max(band.textWidth(l1), band.textWidth(l2));
+      int rowW = 30 + 10 + tempW + 10 + 10 + lw;
+      int rx = (W - rowW) / 2;
+      drawIcon(k, w.isDay, rx + 15, wy, gradAt(g, wy));
+      text(temp, rx + 40, wy + 12, INK, &FreeSansBold18pt7b, L_BASELINE);
+      degree(rx + 40 + tempW + 5, wy - 10, 3, INK);
+      text(l1, rx + 40 + tempW + 20, wy - 8, INK, &FreeSans9pt7b, ML_DATUM);
+      text(l2, rx + 40 + tempW + 20, wy + 10, 0xE3E7EB, &FreeSans9pt7b, ML_DATUM);
+    }
+    endBand();
+  }
+}
+
+// ---------------------------------------------------------------- screens --
+Screen override = S_BUS;
+bool musicShowing = false;  // something is playing (or was paused under a minute ago)
+uint32_t overrideUntil = 0;
+
+bool inWindow(int minute, int from, int to) {
+  return from <= to ? (minute >= from && minute < to) : (minute >= from || minute < to);
+}
+Screen autoScreen(time_t now) {
+  if (!clockSet()) return S_BUS;
+  struct tm lt;
+  localtime_r(&now, &lt);
+  int minute = lt.tm_hour * 60 + lt.tm_min;
+  bool weekend = lt.tm_wday == 0 || lt.tm_wday == 6;
+  if (inWindow(minute, BUS_FROM, BUS_TO) && !(BUS_WEEKDAYS_ONLY && weekend)) return S_BUS;
+  if (musicShowing) return S_MUSIC;  // playing music beats the night clock
+  if (inWindow(minute, NIGHT_FROM, NIGHT_TO)) return S_NIGHT;
+  return S_CLOCK;
+}
+Screen currentScreen(time_t now) {
+  if (overrideUntil && millis() < overrideUntil) return override;
+  overrideUntil = 0;
+  return autoScreen(now);
+}
+bool busSoon(time_t now) {  // fetch often around the bus window
+  struct tm lt;
+  localtime_r(&now, &lt);
+  int minute = lt.tm_hour * 60 + lt.tm_min;
+  return inWindow(minute, BUS_FROM - 15, BUS_TO);
+}
+
+void handleTouch(time_t now) {
+  static bool wasDown = false;
+  static uint32_t lastTap = 0;
+  bool down = touch.touched();
+  if (down && !wasDown && millis() - lastTap > 300) {
+    lastTap = millis();
+    // Tap: bus times -> Now Playing -> clock -> bus times
+    Screen cur = currentScreen(now);
+    Screen next = cur == S_BUS ? S_MUSIC : cur == S_MUSIC ? S_CLOCK : S_BUS;
+    if (next == S_MUSIC && !spotifyEnabled()) next = S_CLOCK;
+    override = next;
+    overrideUntil = millis() + TAP_OVERRIDE_MS;
+  }
+  wasDown = down;
+}
+
+void setBrightness(uint8_t level) {
+  static int current = -1;
+  if (current == level) return;
+  current = level;
+  ledcWrite(BL_PIN, level);
+}
+
+void showMessage(const String &title, const String &detail) {
+  for (int y0 = 0; y0 < H; y0 += BAND_H) {
+    beginBand(y0, BAND_H, BUS_BG);
+    text(title, W / 2, 108, INK, &FreeSansBold12pt7b, MC_DATUM);
+    text(detail, W / 2, 136, MUTED, &FreeSans9pt7b, MC_DATUM);
+    endBand();
+  }
+}
+
+// ------------------------------------------------------------------ main --
+void setup() {
+  Serial.begin(115200);
+  logLock = xSemaphoreCreateMutex();
+  tft.init();
+  tft.setRotation(ROTATION);
+  tft.fillScreen(TFT_BLACK);
+  ledcAttach(BL_PIN, 12000, 8);
+  setBrightness(BRIGHTNESS_DAY);
+  band.setColorDepth(16);
+  band.setSwapBytes(true);  // album art comes in as plain RGB565
+  if (!band.createSprite(W, BAND_H)) logf("sprite alloc failed\n");
+
+  touchSpi.begin(25, 39, 32, 33);  // CLK, MISO, MOSI, CS
+  touch.begin(touchSpi);
+  touch.setRotation(ROTATION);
+
+  dataLock = xSemaphoreCreateMutex();
+  spotifyBegin();
+  showMessage("Connecting to Wi-Fi", WIFI_SSID);
+
+  WiFi.mode(WIFI_STA);
+  WiFi.setHostname("bus-board");
+  WiFi.setAutoReconnect(true);
+  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+  configTzTime(TZ_INFO, "pool.ntp.org", "time.google.com");
+
+  ArduinoOTA.setHostname("bus-board");
+  ArduinoOTA.setPassword(OTA_PASSWORD);
+  ArduinoOTA.onStart([]() { showMessage("Updating", "Don't unplug the board"); });
+  ArduinoOTA.onProgress([](unsigned int done, unsigned int total) {
+    static int last = -1;
+    int pct = done * 100 / total;
+    if (pct != last && pct % 5 == 0) {
+      last = pct;
+      tft.fillRect(40, 160, 240 * pct / 100, 6, c565(GO));
+    }
+  });
+  ArduinoOTA.begin();
+
+  xTaskCreatePinnedToCore(fetchTask, "fetch", 16384, nullptr, 1, nullptr, 0);
+  logf("bus board started, heap %u, largest block %u\n", ESP.getFreeHeap(), ESP.getMaxAllocHeap());
+}
+
+uint32_t frameEvery(Screen s, const Weather &w, const Track &t) {
+  if (s == S_BUS) return 500;  // the countdown and the LEAVE NOW flash
+  if (s == S_MUSIC) return t.playing ? 200 : 1000;  // level bars and progress
+  if (s == S_NIGHT) return 1000;
+  switch (kindOf(w)) {
+    case K_RAIN: case K_STORM: case K_SNOW: return 90;
+    case K_PARTLY: case K_CLOUDY: return 250;  // slow drifting clouds
+    case K_CLEAR: return w.isDay ? 1000 : 400;  // twinkling stars at night
+    default: return 1000;
+  }
+}
+
+void loop() {
+  static Screen lastScreen = S_NIGHT;
+  static uint32_t lastDraw = 0;
+  static bool loggedIp = false;
+  static BusData b;
+  static Weather w;
+  static Track t;
+
+  if (WiFi.status() == WL_CONNECTED) {
+    if (!loggedIp) {
+      logf("Wi-Fi connected, IP %s\n", WiFi.localIP().toString().c_str());
+      loggedIp = true;
+    }
+    ArduinoOTA.handle();
+    static bool logStarted = false;
+    if (!logStarted) logServer.begin(), logStarted = true;
+    if (logServer.hasClient()) {
+      xSemaphoreTake(logLock, portMAX_DELAY);
+      logClient = logServer.accept();
+      xSemaphoreGive(logLock);
+      static const char *const WHY[] = {"unknown", "power on", "external pin", "software restart", "crash",
+                                        "interrupt watchdog", "task watchdog", "watchdog", "deep sleep",
+                                        "power dip (brownout)", "SDIO", "USB", "JTAG", "eFuse", "power glitch", "CPU lockup"};
+      int why = (int)esp_reset_reason();
+      logf("bus board log, up %lu s, last restart: %s\n", millis() / 1000, why < 16 ? WHY[why] : "other");
+    }
+    if (logClient && logClient.connected() && logClient.available()) {
+      String cmd = logClient.readStringUntil('\n');
+      cmd.trim();
+      if (cmd == "art") dumpArt();
+    }
+  } else {
+    loggedIp = false;
+  }
+
+  bool changed = false;
+  if (dataChanged) {
+    xSemaphoreTake(dataLock, portMAX_DELAY);
+    b = busShared;
+    w = wxShared;
+    copyTrack(t);
+    dataChanged = false;
+    xSemaphoreGive(dataLock);
+    changed = true;
+  }
+  musicShowing = t.active && (t.playing || (t.lastPlaying && millis() - t.lastPlaying < 60000));
+
+  time_t now = time(nullptr);
+  handleTouch(now);
+  Screen s = currentScreen(now);
+  Screen byTime = autoScreen(now);
+  wantBusSoon = s == S_BUS || busSoon(now);
+  // Check Spotify often on its screen, every 5 s in the day, 10 s at night.
+  musicEvery = s == S_MUSIC ? 3000 : (byTime == S_MUSIC || byTime == S_CLOCK) ? 5000 : byTime == S_NIGHT ? 10000 : 0;
+  setBrightness(s == S_NIGHT ? BRIGHTNESS_NIGHT : BRIGHTNESS_DAY);
+
+  // Long uptimes slowly fragment memory until secure downloads (album art first)
+  // stop fitting. Restart quietly while the night clock is showing: once a day
+  // at 4 am, or sooner if memory gets too tight. Takes a few seconds.
+  static uint32_t lowSince = 0;
+  if (ESP.getMaxAllocHeap() < 45000) { if (!lowSince) lowSince = millis(); } else lowSince = 0;
+  if (s == S_NIGHT && clockSet()) {
+    struct tm lt;
+    localtime_r(&now, &lt);
+    bool daily = lt.tm_hour == 4 && lt.tm_min < 5 && millis() > 6UL * 3600 * 1000;
+    bool tight = lowSince && millis() - lowSince > 120000;
+    if (daily || tight) {
+      logf("Restarting to free memory (%s)\n", daily ? "daily" : "memory tight");
+      delay(200);
+      ESP.restart();
+    }
+  }
+
+  uint32_t ms = millis();
+  if (changed || s != lastScreen || ms - lastDraw >= frameEvery(s, w, t)) {
+    if (s == S_BUS) drawBus(b, now, ms);
+    else if (s == S_MUSIC) drawMusic(t, now, ms);
+    else drawClock(w, now, s == S_NIGHT, ms / 1000.0f);
+    lastDraw = ms;
+    lastScreen = s;
+  }
+  delay(5);
+}

@@ -6,16 +6,21 @@ board). It hangs on a wall and switches screens by time of day:
 
 | When | Screen |
 |---|---|
-| Weekday mornings (6:00–8:30) | Bus times for your stop |
-| Night (11 pm–6 am) | Dim clock |
+| Weekday mornings (7:00–9:00) | Bus times for your stop |
+| Night (10 pm–7 am; 11 pm–10 am on Friday and Saturday nights) | Dim clock, unless music is playing |
 | Any other time | Now Playing from Spotify if music is on, otherwise clock and weather |
 
-A tap cycles through the screens for 2 minutes.
+A tap cycles through the screens for 2 minutes. The hours are set in
+`firmware/bus_board/config.h` (the mock has its own settings on the page).
 
 **Bus times:** the next bus as a big countdown plus the following three,
 **LIVE** from ETS's real-time feed when available, otherwise **SCHEDULED**,
 and a "when to leave" bar based on your walk time. If the board can't reach
 the server, it shows **OFFLINE** instead, and its times are only estimates.
+
+**Back glow:** the RGB LED on the back of the board lights the wall: amber
+when it's nearly time to leave, pulsing red when it's time to go, and the
+album cover's colour while music plays.
 
 **Now Playing:** album art with a reflection, title, artist, progress and
 what's up next. Korean, Japanese and Chinese titles are supported.
@@ -108,8 +113,10 @@ couldn't check the result.
 
 ## 4. Build the board
 
-See [firmware/README.md](firmware/README.md): parts, libraries, `secrets.h`,
-Spotify sign-in, and uploading over USB or Wi-Fi.
+The only hardware is the ELEGOO E32R28T board itself (screen, touch and the
+back LED are built in) and a USB cable and power adapter for it. See
+[firmware/README.md](firmware/README.md): libraries, `secrets.h`, Spotify
+sign-in, and uploading over USB or Wi-Fi.
 
 ## How it works
 

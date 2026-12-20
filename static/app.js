@@ -15,12 +15,13 @@ const settings = {
   walk: Number(localStorage.walk ?? 5),
   direction: localStorage.direction ?? "0",
   screen: localStorage.screen ?? "auto",
-  busFrom: localStorage.busFrom ?? "06:00",
-  busTo: localStorage.busTo ?? "08:30",
+  // Defaults match the board's config.h (the board also has later weekend nights).
+  busFrom: localStorage.busFrom ?? "07:00",
+  busTo: localStorage.busTo ?? "09:00",
   busWeekdays: (localStorage.busWeekdays ?? "1") === "1",
   musicButtons: (localStorage.musicButtons ?? "1") === "1",
-  nightFrom: localStorage.nightFrom ?? "23:00",
-  nightTo: localStorage.nightTo ?? "06:00",
+  nightFrom: localStorage.nightFrom ?? "22:00",
+  nightTo: localStorage.nightTo ?? "07:00",
   at: "",
 };
 

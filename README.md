@@ -4,6 +4,16 @@ A small departure sign for one Edmonton Transit (ETS) stop, built on a
 2.8" ESP32 touchscreen (the ELEGOO E32R28T, a "Cheap Yellow Display" type
 board). It hangs on a wall and switches screens by time of day:
 
+<p align="center">
+  <img src="docs/images/now-playing-red-glow.webp" width="49%" alt="Now Playing screen on the board, with the back LED glowing red to match the album cover">
+  <img src="docs/images/clock-weather.webp" width="49%" alt="Clock and weather screen: 5:39 PM, Sunday, December 20, -8 degrees and partly cloudy">
+</p>
+<p align="center">
+  <img src="docs/images/now-playing-pink-glow.webp" width="49%" alt="Now Playing screen with a pink back glow">
+  <img src="docs/images/now-playing-next-song.webp" width="49%" alt="Now Playing screen near the end of a song, showing the next song">
+</p>
+<p align="center"><em>Now Playing lights the wall in the album cover's colour; clock and weather when nothing is playing.</em></p>
+
 | When | Screen |
 |---|---|
 | Weekday mornings (7:00–9:00) | Bus times for your stop |

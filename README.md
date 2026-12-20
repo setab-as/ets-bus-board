@@ -94,6 +94,17 @@ the Vercel deployment on the 1st of each month. To turn it on, create a deploy
 hook in Vercel (**Settings → Git → Deploy Hooks**, branch `main`) and save its
 URL as the repository secret `VERCEL_DEPLOY_HOOK`.
 
+If ETS's download fails, the build fails (after a few retries) and Vercel keeps
+serving the last good deployment. To have the Action wait for the build and
+fail when it fails, so GitHub emails you, also add these repository secrets:
+
+- `VERCEL_TOKEN`: an access token from https://vercel.com/account/tokens.
+- `VERCEL_PROJECT_ID`: from the Vercel project's **Settings → General**.
+- `VERCEL_TEAM_ID`: only if the project belongs to a Vercel team.
+
+Without them the Action still starts the rebuild but shows a warning that it
+couldn't check the result.
+
 ## 4. Build the board
 
 See [firmware/README.md](firmware/README.md): parts, libraries, `secrets.h`,

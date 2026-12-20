@@ -1,7 +1,14 @@
 # Rebuilds the Vercel deployment once a month, so it picks up ETS's latest
-# schedule (the build runs build_schedule.py). Needs a Vercel deploy hook URL
-# in the repository secret VERCEL_DEPLOY_HOOK; without it this does nothing.
-# Run it by hand from the Actions tab too.
+# schedule (the build runs build_schedule.py). Run it by hand from the Actions
+# tab too.
+#
+# Repository secrets:
+#   VERCEL_DEPLOY_HOOK  the deploy hook URL. Without it this does nothing.
+#   VERCEL_TOKEN        optional: a Vercel access token. With it (and
+#   VERCEL_PROJECT_ID   the project ID), the job waits for the build and fails
+#                       if the build fails, so GitHub emails you. Without them
+#                       it only starts the build and can't tell how it went.
+#   VERCEL_TEAM_ID      only if the project belongs to a Vercel team.
 name: Refresh bus schedule
 
 on:
@@ -14,14 +21,57 @@ permissions: {}
 jobs:
   refresh:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
-      - name: Trigger a Vercel rebuild
+      - name: Rebuild on Vercel and wait for the result
         env:
           HOOK: ${{ secrets.VERCEL_DEPLOY_HOOK }}
+          TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          PROJECT: ${{ secrets.VERCEL_PROJECT_ID }}
+          TEAM: ${{ secrets.VERCEL_TEAM_ID }}
         run: |
+          set -euo pipefail
           if [ -z "$HOOK" ]; then
             echo "No VERCEL_DEPLOY_HOOK secret set; skipping."
             exit 0
           fi
-          curl -fsS -X POST "$HOOK" > /dev/null
+
+          started=$(( $(date +%s) * 1000 - 60000 ))   # a minute early, for clock skew
+          curl -fsS --retry 3 -X POST "$HOOK" > /dev/null
           echo "Vercel rebuild started."
+
+          if [ -z "$TOKEN" ] || [ -z "$PROJECT" ]; then
+            echo "::warning::Rebuild started, but without VERCEL_TOKEN and VERCEL_PROJECT_ID this job can't check whether the build worked."
+            exit 0
+          fi
+
+          api() { curl -fsS --retry 3 -H "Authorization: Bearer $TOKEN" "https://api.vercel.com$1"; }
+
+          # Find the deployment the hook made (the hook's reply doesn't name it).
+          id=""
+          for _ in $(seq 1 24); do   # up to 4 minutes
+            id=$(api "/v7/deployments?projectId=$PROJECT&target=production&since=$started&limit=5${TEAM:+&teamId=$TEAM}" \
+                 | jq -r --argjson t "$started" '[.deployments[] | select(.created >= $t)] | sort_by(.created) | first | (.uid // .id) // empty')
+            [ -n "$id" ] && break
+            sleep 10
+          done
+          if [ -z "$id" ]; then
+            echo "::error::Vercel didn't start a deployment within 4 minutes of the deploy hook."
+            exit 1
+          fi
+          echo "Watching deployment $id ..."
+
+          while true; do   # the job's timeout-minutes caps this
+            d=$(api "/v13/deployments/$id${TEAM:+?teamId=$TEAM}")
+            state=$(jq -r '.readyState' <<< "$d")
+            case "$state" in
+              READY)
+                echo "Build finished: the new schedule is live."
+                exit 0 ;;
+              ERROR|CANCELED|DELETED)
+                msg=$(jq -r '.errorMessage // "no message"' <<< "$d")
+                echo "::error::Vercel build $state: $msg. The previous deployment is still live. Check the build log in Vercel (often ETS's GTFS download failing)."
+                exit 1 ;;
+            esac
+            sleep 15
+          done

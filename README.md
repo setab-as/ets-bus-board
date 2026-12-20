@@ -14,7 +14,8 @@ A tap cycles through the screens for 2 minutes.
 
 **Bus times:** the next bus as a big countdown plus the following three,
 **LIVE** from ETS's real-time feed when available, otherwise **SCHEDULED**,
-and a "when to leave" bar based on your walk time.
+and a "when to leave" bar based on your walk time. If the board can't reach
+the server, it shows **OFFLINE** instead, and its times are only estimates.
 
 **Now Playing:** album art with a reflection, title, artist, progress and
 what's up next. Korean, Japanese and Chinese titles are supported.

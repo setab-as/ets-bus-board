@@ -105,6 +105,11 @@ SemaphoreHandle_t dataLock;
 BusData busShared;      // written by the fetch task
 Weather wxShared;
 volatile bool dataChanged = true;
+// The last bus fetch failed (or there's no Wi-Fi), and when one last worked.
+// The board keeps showing the old times, marked OFFLINE once they're a minute old.
+volatile bool busFailing = false;
+volatile uint32_t busOkAt = 0;
+const uint32_t OFFLINE_AFTER_MS = 60000;
 volatile bool wantBusSoon = true;  // set by the screen logic: fetch often
 volatile uint32_t musicEvery = 0;  // how often to check Spotify (0 = don't)
 
@@ -178,7 +183,7 @@ bool fetchBus() {
   if (!getJson(String("/api/departures?direction=") + DIRECTION + "&key=" + BOARD_KEY, d)) return false;
   BusData b;
   b.ok = true;
-    JsonObject r = d["route"];
+  JsonObject r = d["route"];
   b.route = (const char *)(r["short_name"] | "");
   b.routeColor = parseHex(r["color"].as<const char *>(), 0xF37727);
   b.routeText = parseHex(r["text_color"].as<const char *>(), 0x000000);
@@ -233,6 +238,7 @@ void fetchTask(void *) {
   bool firstBus = true, firstWx = true;
   for (;;) {
     if (WiFi.status() != WL_CONNECTED) {
+      busFailing = true;
       setStatus(millis() - offlineSince > 20000 ? String("Can't join ") + WIFI_SSID : String("Connecting to Wi-Fi"));
       vTaskDelay(pdMS_TO_TICKS(500));
       continue;
@@ -246,7 +252,12 @@ void fetchTask(void *) {
     uint32_t now = millis();
     uint32_t busEvery = wantBusSoon ? BUS_REFRESH_ACTIVE : BUS_REFRESH_IDLE;
     if (firstBus || now - lastBus >= busEvery) {
-      if (fetchBus()) setStatus("");
+      bool ok = fetchBus();
+      if (ok) {
+        busOkAt = millis();
+        setStatus("");
+      }
+      busFailing = !ok;
       firstBus = false;
       lastBus = millis();
     }
@@ -293,6 +304,8 @@ void degree(int x, int y, int r, uint32_t col) {  // the ° sign, which the font
 // ---- bus times ----
 void drawBus(const BusData &b, time_t now, uint32_t ms) {
   String st = getStatus();
+  // Old data from before the server became unreachable: still shown, but not as LIVE.
+  bool offline = b.ok && busFailing && ms - busOkAt > OFFLINE_AFTER_MS;
   // Which bus is next, and which can I still catch?
   Departure up[6];
   int n = 0;
@@ -329,7 +342,7 @@ void drawBus(const BusData &b, time_t now, uint32_t ms) {
       band.setTextFont(8);
       band.drawString("--", x, by(base));
       x += band.textWidth("--");
-      sub = !b.ok ? (st == "" ? "Loading" : st) : "No buses soon";
+      sub = !b.ok ? (st == "" ? "Loading" : st) : offline ? (st == "" ? "Offline" : st) : "No buses soon";
     } else {
       const Departure &d = up[next];
       float mins = (d.expected - now) / 60.0;
@@ -358,18 +371,18 @@ void drawBus(const BusData &b, time_t now, uint32_t ms) {
         x += band.textWidth("min");
         sub = "at " + fmtTime(d.expected);
       }
-      if (d.realtime) {
+      if (d.realtime && !offline) {
         int diff = lround((d.expected - d.scheduled) / 60.0);
         if (diff >= 2) note = String(diff) + " late";
         if (diff <= -2) note = String(-diff) + " early";
       }
-      tag = d.realtime ? "LIVE" : "SCHEDULED";
-      tagLive = d.realtime;
+      tag = offline ? "OFFLINE" : d.realtime ? "LIVE" : "SCHEDULED";
+      tagLive = d.realtime && !offline;
     }
     int colX = max(x + 16, 132);
     text(sub, colX, 80, SECOND, &FreeSans9pt7b, ML_DATUM);
     if (tag != "") {
-      uint32_t tc = tagLive ? LIVE_C : MUTED;
+      uint32_t tc = offline ? READY : tagLive ? LIVE_C : MUTED;
       band.fillCircle(colX + 3, by(103), 3, c565(tc));
       text(tag, colX + 12, 103, tc, &FreeSansBold9pt7b, ML_DATUM);
       if (note != "") {

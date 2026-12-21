@@ -367,7 +367,7 @@ void spotifyTick(uint32_t every) {
   }
 
   // What's up next: once per song, and every minute in case the queue changed.
-  if (t.active && (newSong || now - lastQueue > 60000)) {
+  if (t.active && (newSong || now - lastQueue > 12000)) {
     lastQueue = now;
     JsonDocument qf, q;
     qf["queue"][0]["name"] = true;

@@ -159,8 +159,10 @@ def departures(at=None, direction="0", limit=4):
 
 
 # ------------------------------------------------------------------- weather --
-# Downtown Edmonton: close enough for weather, and says nothing about where you live.
-WEATHER_URL = ("https://api.open-meteo.com/v1/forecast?latitude=53.546&longitude=-113.494"
+# Weather for the stop's rough area (rounded to about 1 km at build time), or downtown
+# Edmonton for schedules built before the area was saved.
+_area = SCHEDULE.get("area") or {"lat": 53.55, "lon": -113.49}
+WEATHER_URL = (f"https://api.open-meteo.com/v1/forecast?latitude={_area['lat']}&longitude={_area['lon']}"
                "&current=temperature_2m,apparent_temperature,weather_code,is_day"
                "&daily=temperature_2m_max,temperature_2m_min&forecast_days=1"
                "&timezone=America%2FEdmonton")

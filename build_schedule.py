@@ -132,7 +132,10 @@ def main():
         "generated": datetime.now().isoformat(timespec="seconds"),
         "feed_version": feed.get("feed_version"),
         "feed_end_date": feed.get("feed_end_date"),
-        "stop": {"id": stop["stop_id"], "name": stop["stop_name"]},  # no coordinates: not needed
+        "stop": {"id": stop["stop_id"], "name": stop["stop_name"]},
+        # Rough area of the stop (about 1 km) for local weather. The server keeps this
+        # to itself: it is not in any API response.
+        "area": {"lat": round(float(stop["stop_lat"]), 2), "lon": round(float(stop["stop_lon"]), 2)},
         "route": {"id": route["route_id"], "short_name": route["route_short_name"],
                   "long_name": route["route_long_name"],
                   "color": "#" + (route["route_color"] or "F37727"),

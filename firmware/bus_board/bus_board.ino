@@ -112,6 +112,7 @@ volatile bool busFailing = false;
 volatile uint32_t busOkAt = 0;
 const uint32_t OFFLINE_AFTER_MS = 60000;
 volatile bool wantBusSoon = true;  // set by the screen logic: fetch often
+volatile uint32_t drawMs = 0;      // slowest screen draw since the last diag line
 volatile uint32_t musicEvery = 0;  // how often to check Spotify (0 = don't)
 
 char statusBuf[48] = "Connecting to Wi-Fi";  // shown when there's no data
@@ -203,7 +204,7 @@ bool fetchBus() {
   dest.replace(b.route, "");
   dest.replace("Express", "");
   dest.trim();
-  dest.toUpperCase();
+  if (!NEW_THEME) dest.toUpperCase();
   xSemaphoreTake(dataLock, portMAX_DELAY);
   if (dest == "" || b.n == 0) dest = busShared.dest;  // keep the last good name
   b.dest = dest;
@@ -271,9 +272,10 @@ void fetchTask(void *) {
     static uint32_t lastDiag = 0;
     if (millis() - lastDiag > 30000) {  // diagnostics: stack headroom and art checksum
       lastDiag = millis();
-      logf("diag: up %lu min, fetch stack free %u, loop stack free %u, heap %u, largest block %u, art sum %08x\n",
+      logf("diag: up %lu min, fetch stack free %u, loop stack free %u, heap %u, largest block %u, slowest draw %u ms, art sum %08x\n",
            millis() / 60000, (unsigned)uxTaskGetStackHighWaterMark(nullptr), (unsigned)uxTaskGetStackHighWaterMark(loopTaskHandle),
-           ESP.getFreeHeap(), ESP.getMaxAllocHeap(), (unsigned)artChecksum());
+           ESP.getFreeHeap(), ESP.getMaxAllocHeap(), (unsigned)drawMs, (unsigned)artChecksum());
+      drawMs = 0;
     }
     vTaskDelay(pdMS_TO_TICKS(250));
   }
@@ -492,7 +494,8 @@ void blob(const Grad &g, int cx, int cy, int rx, int ry, uint32_t col, float alp
 
 void drawSkyDecor(Kind k, bool day, const Grad &g, float t) {
   if ((k == K_CLEAR || k == K_PARTLY) && day) {
-    for (int r = 110; r > 0; r -= 6) {  // sun glow, top right
+    if (NEW_THEME) softGlow(282, 19, 125, 125, 0xFFE296, 0.6f);
+    else for (int r = 110; r > 0; r -= 6) {  // sun glow, top right
       float a = 0.55f * (1 - r / 110.0f);
       band.fillCircle(282, by(19), r, c565(lerpHex(gradAt(g, 19 + r / 2), 0xFFE296, a)));
     }
@@ -509,11 +512,15 @@ void drawSkyDecor(Kind k, bool day, const Grad &g, float t) {
   }
   if (k == K_PARTLY || k == K_CLOUDY) {  // drifting clouds
     float a = k == K_CLOUDY ? 0.18f : (day ? 0.45f : 0.15f);
-    static const int cxs[] = {40, 120, 200, 275}, cys[] = {52, 29, 72, 38}, rxs[] = {70, 90, 60, 80}, rys[] = {22, 26, 18, 24};
+    // The new theme spreads them out, so they also show around the weather card.
+    static const int cysTop[] = {52, 29, 72, 38}, cysSpread[] = {36, 126, 70, 226};
+    const int *cys = NEW_THEME ? cysSpread : cysTop;
+    static const int cxs[] = {40, 120, 200, 275}, rxs[] = {70, 90, 60, 80}, rys[] = {22, 26, 18, 24};
     int shift = (int)(t * 3) % (W * 2);
     for (int i = 0; i < 4; i++) {
       int x = ((cxs[i] * 2 - shift) % (W * 2) + W * 2) % (W * 2) - 80;
-      blob(g, x, cys[i], rxs[i], rys[i], 0xFFFFFF, a);
+      if (NEW_THEME) softGlow(x, cys[i], rxs[i], rys[i], 0xFFFFFF, a * 1.2f);
+      else blob(g, x, cys[i], rxs[i], rys[i], 0xFFFFFF, a);
     }
   }
   if (k == K_FOG) {
@@ -715,6 +722,7 @@ void setBrightness(uint8_t level) {
 }
 
 void showMessage(const String &title, const String &detail) {
+  if (NEW_THEME) return showMessageNew(title, detail);
   for (int y0 = 0; y0 < H; y0 += BAND_H) {
     beginBand(y0, BAND_H, BUS_BG);
     text(title, W / 2, 108, INK, &FreeSansBold12pt7b, MC_DATUM);
@@ -774,7 +782,7 @@ void setup() {
 
 uint32_t frameEvery(Screen s, const Weather &w, const Track &t) {
   if (s == S_BUS) return 500;  // the countdown and the LEAVE NOW flash
-  if (s == S_MUSIC) return t.playing ? 200 : 1000;  // level bars and progress
+  if (s == S_MUSIC) return t.playing ? (NEW_THEME ? 500 : 200) : 1000;  // level bars and progress
   if (s == S_NIGHT) return 1000;
   switch (kindOf(w)) {
     case K_RAIN: case K_STORM: case K_SNOW: return 90;
@@ -863,9 +871,16 @@ void loop() {
 
   uint32_t ms = millis();
   if (changed || s != lastScreen || ms - lastDraw >= frameEvery(s, w, t)) {
-    if (s == S_BUS) drawBus(b, now, ms);
-    else if (s == S_MUSIC) drawMusic(t, now, ms);
-    else drawClock(w, now, s == S_NIGHT, ms / 1000.0f);
+    if (NEW_THEME) {
+      if (s == S_BUS) drawBusNew(b, now, ms);
+      else if (s == S_MUSIC) drawMusicNew(t, now);
+      else drawClockNew(w, now, s == S_NIGHT, ms / 1000.0f);
+    } else {
+      if (s == S_BUS) drawBus(b, now, ms);
+      else if (s == S_MUSIC) drawMusic(t, now, ms);
+      else drawClock(w, now, s == S_NIGHT, ms / 1000.0f);
+    }
+    drawMs = max((uint32_t)drawMs, millis() - ms);
     lastDraw = ms;
     lastScreen = s;
   }

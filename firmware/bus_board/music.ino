@@ -430,6 +430,8 @@ String cleanText(const String &in) {
 }
 
 bool wrapBold = false;  // wide text is measured as bold (for titles)
+int (*wrapMeasure)(const String &) = nullptr;  // text width for wrapText; nullptr = the band's current font
+static int wrapWidth(const String &s) { return wrapMeasure ? wrapMeasure(s) : band.textWidth(s); }
 
 // Fit `s` into up to maxLines lines of width maxW in the band's current font,
 // ending with "..." if it doesn't all fit. Returns the number of lines.
@@ -439,7 +441,7 @@ int wrapText(const String &s, int maxW, int maxLines, String *out) {
   String rest = s;
   rest.trim();
   while (rest.length() && n < maxLines) {
-    if (band.textWidth(rest) <= maxW) {
+    if (wrapWidth(rest) <= maxW) {
       out[n++] = rest;
       rest = "";
       break;
@@ -447,12 +449,12 @@ int wrapText(const String &s, int maxW, int maxLines, String *out) {
     int cut = -1;
     for (int i = 1; i <= (int)rest.length(); i++) {
       if (i < (int)rest.length() && rest[i] != ' ') continue;
-      if (band.textWidth(rest.substring(0, i)) > maxW) break;
+      if (wrapWidth(rest.substring(0, i)) > maxW) break;
       cut = i;
     }
     if (cut <= 0) {  // one long word: break it where it stops fitting
       cut = 1;
-      while (cut < (int)rest.length() && band.textWidth(rest.substring(0, cut + 1)) <= maxW) cut++;
+      while (cut < (int)rest.length() && wrapWidth(rest.substring(0, cut + 1)) <= maxW) cut++;
     }
     out[n++] = rest.substring(0, cut);
     rest = rest.substring(cut);
@@ -460,7 +462,7 @@ int wrapText(const String &s, int maxW, int maxLines, String *out) {
   }
   if (rest.length() && n > 0) {
     String &last = out[n - 1];
-    while (last.length() && band.textWidth(last + "...") > maxW) last.remove(last.length() - 1);
+    while (last.length() && wrapWidth(last + "...") > maxW) last.remove(last.length() - 1);
     last.trim();
     last += "...";
   }

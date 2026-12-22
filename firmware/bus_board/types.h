@@ -46,3 +46,22 @@ struct Track {
   uint32_t lastPlaying = 0;  // millis() when it was last seen playing
   String error;              // set when Spotify needs reconnecting
 };
+
+// Smooth-edged letters in flash (smooth_fonts.h), 16 shades per pixel.
+struct SmoothGlyph {
+  uint16_t at;           // where its pixels start
+  uint8_t w, h;
+  int8_t left, top;      // from the pen position on the baseline
+  uint16_t advance;      // 1/16 px
+};
+struct SmoothFont {
+  const uint8_t *bits;
+  const SmoothGlyph *glyphs;
+  const char *chars;     // the characters it has, or nullptr for all of ASCII
+  uint8_t count;
+};
+
+// Colours down a glossy surface: a to b in the top half, c to d in the bottom half.
+struct Gloss {
+  uint32_t a, b, c, d;
+};

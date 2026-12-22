@@ -64,6 +64,14 @@ logged. It also takes a few commands:
   other strengths for red, green and blue in percent, e.g. `white 100 90 80`, then put the
   best ones in `config.h` (`GLOW_BALANCE_R`, `_G`, `_B`).
 
+## Look
+
+`NEW_THEME` in `bus_board/config.h` picks the look: `1` for the new theme, dark and
+glossy (`new_theme.ino`), `0` for the original flat one. The new theme uses smooth-edged
+letters stored in flash (`smooth_fonts.h`, made by `make_fonts.py`) and works out its
+gradients while drawing, so it needs no extra memory. The log's `slowest draw` shows
+how long a screen takes to draw.
+
 ## Display and memory notes
 
 The screen only shows the right colours with TFT_eSPI's `ILI9341_2` driver (see

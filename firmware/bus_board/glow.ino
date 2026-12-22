@@ -7,11 +7,23 @@ const int LED_R = 22, LED_G = 16, LED_B = 17;  // E32R28T: red is on IO22 (not 4
 
 static volatile uint32_t artGlow = 0;  // main colour of the current cover, 0xRRGGBB
 
+// Strength of red, green and blue in percent ("white r g b" in the network log changes it until a restart).
+static int balance[3] = {GLOW_BALANCE_R, GLOW_BALANCE_G, GLOW_BALANCE_B};
+
 static void glowWrite(float r, float g, float b) {
-  auto out = [](float v) { return 255 - (int)(255 * powf(constrain(v, 0.0f, 255.0f) / 255, 2.2f) + 0.5f); };
-  ledcWrite(LED_R, out(r));
-  ledcWrite(LED_G, out(g));
-  ledcWrite(LED_B, out(b));
+  float d[3] = {r, g, b}, before = 0, after = 0;
+  for (int i = 0; i < 3; i++) {
+    d[i] = powf(constrain(d[i], 0.0f, 255.0f) / 255, 2.2f);
+    before = max(before, d[i]);
+    d[i] *= balance[i] / 100.0f;
+    after = max(after, d[i]);
+  }
+  // The balance only shifts the mix: scale back up so plain red stays as bright as before.
+  float k = after > 0 ? before / after : 0;
+  auto out = [&](float v) { return 255 - (int)(255 * min(v * k, 1.0f) + 0.5f); };
+  ledcWrite(LED_R, out(d[0]));
+  ledcWrite(LED_G, out(d[1]));
+  ledcWrite(LED_B, out(d[2]));
 }
 
 void glowBegin() {
@@ -39,6 +51,21 @@ void ledTest() {
   logf("LED test: pin %d, then %d, then %d, 3 s each, repeating for 36 s\n", LED_R, LED_G, LED_B);
 }
 
+// "white" in the network log lights the glow's white for 2 minutes; "white 100 90 80"
+// also tries a new colour balance.
+static uint32_t whiteTestUntil = 0;
+void whiteTest(const String &cmd) {
+  int r, g, b;
+  if (sscanf(cmd.c_str(), "white %d %d %d", &r, &g, &b) == 3) {
+    balance[0] = constrain(r, 0, 100);
+    balance[1] = constrain(g, 0, 100);
+    balance[2] = constrain(b, 0, 100);
+  }
+  ledTestUntil = 0;
+  whiteTestUntil = millis() + 120000;
+  logf("white test for 2 min, balance %d %d %d\n", balance[0], balance[1], balance[2]);
+}
+
 void glowTick(Screen s, const BusData &b, const Track &t, time_t now) {
   if (ledTestUntil && (int32_t)(ledTestUntil - millis()) > 0) {
     int step = ((36000 - (ledTestUntil - millis())) / 3000) % 3;
@@ -55,9 +82,13 @@ void glowTick(Screen s, const BusData &b, const Track &t, time_t now) {
   float dt = (ms - last) / 1000.0f;
   last = ms;
 
+  if (whiteTestUntil && (int32_t)(whiteTestUntil - ms) <= 0) whiteTestUntil = 0;
   uint32_t colour = 0;
   float level = 0;
-  if (GLOW_ON && s == S_BUS) {
+  if (whiteTestUntil) {
+    colour = GLOW_WHITE;
+    level = 1;
+  } else if (GLOW_ON && s == S_BUS) {
     int leaveIn = busLeaveIn(b, now);
     if (leaveIn <= 1) colour = 0xFF1800, level = 0.6f + 0.4f * sinf(ms / 1000.0f * 2 * PI / 2.0f);  // breathe every 2 s
     else if (leaveIn <= 5) colour = 0xFF7A00, level = 1;

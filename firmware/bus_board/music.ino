@@ -12,13 +12,15 @@ const int INFO_X = ART_X + ART + 10;
 static uint16_t *artBuf = nullptr;  // ART x ART, RGB565
 
 // The cover's main colour for the back LED: the most common vivid hue, at full brightness.
+// Black-and-white covers, and mostly white ones with only a little colour, glow white.
 static uint32_t coverColour() {
-  float wsum[12] = {0}, rs[12] = {0}, gs[12] = {0}, bs[12] = {0}, total = 0;
+  float wsum[12] = {0}, rs[12] = {0}, gs[12] = {0}, bs[12] = {0}, total = 0, pale = 0;
   for (int i = 0; i < ART * ART; i += 7) {
     uint16_t v = artBuf[i];
     float r = ((v >> 11) & 31) / 31.0f, g = ((v >> 5) & 63) / 63.0f, b = (v & 31) / 31.0f;
     float mx = max(r, max(g, b)), mn = min(r, min(g, b)), c = mx - mn;
     total += 1;
+    if (c < 0.12f && mx > 0.6f) pale += 1;  // white or light grey
     if (c < 0.12f || mx < 0.15f) continue;  // greys and near-black don't count
     float h = mx == r ? fmodf((g - b) / c + 6, 6) : mx == g ? (b - r) / c + 2 : (r - g) / c + 4;
     int bin = (int)(h * 2) % 12;
@@ -27,7 +29,8 @@ static uint32_t coverColour() {
   }
   int best = 0;
   for (int k = 1; k < 12; k++) if (wsum[k] > wsum[best]) best = k;
-  if (wsum[best] < total * 0.02f) return 0xFFD8B0;  // black-and-white cover: warm white
+  bool mostlyWhite = pale > total * 0.5f;
+  if (wsum[best] < total * (mostlyWhite ? 0.08f : 0.02f)) return GLOW_WHITE;
   float r = rs[best] / wsum[best], g = gs[best] / wsum[best], b = bs[best] / wsum[best];
   float mx = max(r, max(g, b)), mn = min(r, min(g, b)) / mx * 0.7f;
   auto ch = [&](float v) { return (uint32_t)constrain((v / mx - mn) / (1 - mn) * 255, 0.0f, 255.0f); };

@@ -21,6 +21,11 @@
 // Back LED glow onto the wall (bus countdown and album colour).
 #define GLOW_ON true
 #define GLOW_MAX 255  // brightness 0..255
+// Strength of each LED colour in percent, so white looks white on the wall. Try values
+// live with "white 100 90 80" in the network log, then put the best ones here.
+#define GLOW_BALANCE_R 35  // this LED's red is strong and its green weak
+#define GLOW_BALANCE_G 100
+#define GLOW_BALANCE_B 50
 
 #define TZ_INFO "<-06>6"  // Alberta time: UTC-6 all year, no clock changes (like Saskatchewan)
 

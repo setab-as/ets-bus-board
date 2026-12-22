@@ -56,6 +56,7 @@ uint32_t lerpHex(uint32_t a, uint32_t b, float t) {
 
 const uint32_t INK = 0xF4F6F8, MUTED = 0x8A94A0, SECOND = 0xC9D1D9, LABEL = 0xA9ADB2;
 const uint32_t GO = 0x1F9D55, GO_BG = 0x123D27, READY = 0xE0A800, READY_BG = 0x4A3B05;
+const uint32_t GLOW_WHITE = 0xFFD8B0;  // the back LED's warm white
 const uint32_t NOW_C = 0xE5383B, NOW_DIM = 0x8F1719, IDLE = 0x2A3038, LIVE_C = 0x1ED760;
 
 const Grad BUS_BG = {0x1C232C, 0x0A0C0F, 0.62f, 0x0A0C0F};
@@ -815,6 +816,7 @@ void loop() {
       cmd.trim();
       if (cmd == "art") dumpArt();
       if (cmd == "led") ledTest();
+      if (cmd == "white" || cmd.startsWith("white ")) whiteTest(cmd);
     }
   } else {
     loggedIp = false;

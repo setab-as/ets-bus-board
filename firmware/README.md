@@ -56,7 +56,13 @@ The board prints its IP on the USB serial log at start-up.
 The board also sends its log to port 23 on your home network, so you can check
 it while it's on the wall: `telnet <board IP>` (or any TCP client). It shows
 fetch results, memory, and why the board last restarted. Nothing secret is
-logged. Typing `art` sends the stored album cover as hex rows, and `led` lights the back LED red, green, then blue for 36 s to check its wiring.
+logged. It also takes a few commands:
+
+- `art` sends the stored album cover as hex rows.
+- `led` lights the back LED red, green, then blue for 36 s to check its wiring.
+- `white` lights the back LED white for 2 minutes. If it looks tinted on your wall, try
+  other strengths for red, green and blue in percent, e.g. `white 100 90 80`, then put the
+  best ones in `config.h` (`GLOW_BALANCE_R`, `_G`, `_B`).
 
 ## Display and memory notes
 

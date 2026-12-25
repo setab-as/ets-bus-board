@@ -19,7 +19,8 @@ class handler(BaseHTTPRequestHandler):
         if not key_ok(q.get("key", [""])[0]):
             code, obj, cache = 403, {"error": "missing or wrong key"}, "no-store"
         else:
-            code, obj, cache = 200, weather(), "public, s-maxage=600"
+            code, obj = 200, weather()
+            cache = "no-store" if obj["error"] else "public, s-maxage=600"
         body = json.dumps(obj).encode()
         self.send_response(code)
         self.send_header("Content-Type", "application/json")

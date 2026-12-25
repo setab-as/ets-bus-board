@@ -13,7 +13,10 @@ from urllib.parse import parse_qs, urlparse
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from board_data import departures, key_ok, parse_at  # noqa: E402
 
-CACHE = "public, s-maxage=20, stale-while-revalidate=20"  # Vercel's CDN reuses answers for 20 s
+# Vercel's CDN reuses answers for 10 s. Keep this well under the board's 20 s between checks
+# (BUS_REFRESH_ACTIVE), and without stale-while-revalidate: either way the board would get
+# the answer to its previous check.
+CACHE = "public, s-maxage=10"
 
 
 class handler(BaseHTTPRequestHandler):

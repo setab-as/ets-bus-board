@@ -1,6 +1,7 @@
 .venv
 .claude
 static
+tests
 firmware
 server.py
 now_playing.py

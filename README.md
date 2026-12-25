@@ -101,8 +101,9 @@ The board gets bus times and weather from here, so your PC can stay off.
    (`vercel.json` runs `build_schedule.py`).
 
 Endpoints: `/api/departures?direction=0&key=...` and `/api/weather?key=...`.
-Answers are cached for 20 s (weather: 10 min), so ETS's feed is fetched at
-most a few times a minute.
+Answers are cached for 10 s (weather: 10 min), so ETS's feed is fetched at
+most a few times a minute. Keep that shorter than the board's 20 s between checks
+(`BUS_REFRESH_ACTIVE`), or it gets old bus times.
 
 **Keeping the schedule current:** ETS publishes a new schedule every few
 months. A GitHub Action (`.github/workflows/refresh-schedule.yml`) rebuilds
@@ -139,10 +140,12 @@ sign-in, and uploading over USB or Wi-Fi.
 | `now_playing.py` | The mock's Spotify sign-in and "currently playing", with Windows' media controls as a fallback. |
 | `static/` | The mock screens (`index.html`, `style.css`, `app.js`). |
 | `firmware/` | The board's Arduino code, a screen test, and the board's Spotify sign-in script. |
+| `tests/` | Tests for the server and part of the firmware: `python -m unittest discover tests`. |
 
 Notes:
 - ETS's live feed covers buses only; LRT has no live data.
-- Weather is for downtown Edmonton (`WEATHER_URL` in `board_data.py`).
+- Weather is for the stop's rough area, rounded to about 1 km (`WEATHER_URL` in
+  `board_data.py`).
 
 ## Data and credits
 

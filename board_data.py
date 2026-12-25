@@ -27,7 +27,7 @@ except ImportError:
 
 ROOT = Path(__file__).parent
 TRIP_UPDATES_URL = "https://gtfs.edmonton.ca/TMGTFSRealTimeWebService/TripUpdate/TripUpdates.pb"
-LIVE_CACHE_SECONDS = 30
+LIVE_CACHE_SECONDS = 15  # less than the 20 s between checks, so each one gets new times
 SCHEDULE = json.loads((ROOT / "data" / "schedule.json").read_text())
 
 
@@ -167,6 +167,7 @@ WEATHER_URL = (f"https://api.open-meteo.com/v1/forecast?latitude={_area['lat']}&
                "&daily=temperature_2m_max,temperature_2m_min&forecast_days=1"
                "&timezone=America%2FEdmonton")
 WEATHER_CACHE_SECONDS = 600
+WEATHER_RETRY_SECONDS = 60  # after a failure
 WMO = {0: "Clear", 1: "Mostly clear", 2: "Partly cloudy", 3: "Cloudy", 45: "Fog", 48: "Freezing fog",
        51: "Light drizzle", 53: "Drizzle", 55: "Heavy drizzle", 56: "Freezing drizzle", 57: "Freezing drizzle",
        61: "Light rain", 63: "Rain", 65: "Heavy rain", 66: "Freezing rain", 67: "Freezing rain",
@@ -179,8 +180,10 @@ _weather_lock = threading.Lock()
 
 def weather():
     with _weather_lock:
-        if time.time() - _weather["at"] < WEATHER_CACHE_SECONDS and _weather["result"]:
-            return _weather["result"]
+        last = _weather["result"]
+        keep = WEATHER_RETRY_SECONDS if last and last["error"] else WEATHER_CACHE_SECONDS
+        if last and time.time() - _weather["at"] < keep:
+            return last
         try:
             req = Request(WEATHER_URL, headers={"User-Agent": "ets-bus-board/1.0"})
             with urlopen(req, timeout=15) as resp:

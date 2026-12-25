@@ -82,6 +82,11 @@ Memory is tight (no PSRAM): HTTPS needs about 50 KB free. The screen is drawn in
 in taller strips or keeping a bigger art buffer makes every fetch fail with
 "SSL - Memory allocation failed".
 
+Two secure connections don't fit at once. The board keeps its connection to Spotify open
+between checks, which is much quicker than a new one each time, and closes it before any
+other download (`spotifyClose()`) or when memory gets tight. The log shows how many
+requests shared a connection and how long they took.
+
 Settings that aren't secret (direction, walk time, screen schedule, brightness, time
 zone) are in `bus_board/config.h`. Alberta is on UTC-6 all year.
 

@@ -41,6 +41,7 @@
 #define BUS_REFRESH_ACTIVE 20000      // while bus times are on screen or soon
 #define BUS_REFRESH_IDLE (5 * 60000)  // the rest of the day
 #define WEATHER_REFRESH (10 * 60000)
+#define WEATHER_RETRY 60000           // after a failed weather fetch
 
 #define TAP_OVERRIDE_MS (2 * 60000)   // a tap switches screens for 2 minutes
 #define SOON_WINDOW_MIN 180           // further out than this, show clock times

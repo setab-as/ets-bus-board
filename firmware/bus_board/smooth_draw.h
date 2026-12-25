@@ -32,20 +32,30 @@ static uint32_t glossAt(const Gloss &g, float t) {
 }
 
 // A box with rounded corners (r = 0 for square ones). Only columns x0..x1-1 are drawn.
+// Only the corners need the slow per-pixel sums; the straight part between them is filled.
 static void glossBox(int x, int y, int w, int h, float r, const Gloss &g, int alpha = 256, int x0 = 0, int x1 = W) {
+  const int from = max(x, x0), to = min(x + w, x1);
   for (int sy = max(y, bandY); sy < min(y + h, bandY + bandHeight); sy++) {
     uint32_t hex = glossAt(g, h > 1 ? (sy - y) / float(h - 1) : 0);
-    uint16_t c[4];
-    for (int i = 0; i < 4; i++) c[i] = dithered(hex, i, sy);
+    uint16_t c[4], swapped[4];
+    for (int i = 0; i < 4; i++) c[i] = dithered(hex, i, sy), swapped[i] = swap16(c[i]);
     float in = sy - y + 0.5f, cy = in < r ? r - in : in > h - r ? in - (h - r) : 0;
     uint16_t *row = bandRow(sy);
-    for (int sx = max(x, x0); sx < min(x + w, x1); sx++) {
-      int a = alpha;
-      float ix = sx - x + 0.5f, cx = ix < r ? r - ix : ix > w - r ? ix - (w - r) : 0;
-      if (cy > 0 && cx > 0) a = alpha * constrain(r + 0.5f - sqrtf(cx * cx + cy * cy), 0.f, 1.f);
-      if (a >= 256) row[sx] = swap16(c[sx & 3]);
-      else if (a > 0) mixPixel(row + sx, c[sx & 3], a);
-    }
+    int corner = cy > 0 ? (int)ceilf(r) : 0;  // columns at each end that a corner can reach
+    int left = min(max(from, x + corner), to), right = max(min(to, x + w - corner), left);
+    auto curved = [&](int a0, int a1) {
+      for (int sx = a0; sx < a1; sx++) {
+        int a = alpha;
+        float ix = sx - x + 0.5f, cx = ix < r ? r - ix : ix > w - r ? ix - (w - r) : 0;
+        if (cx > 0) a = alpha * constrain(r + 0.5f - sqrtf(cx * cx + cy * cy), 0.f, 1.f);
+        if (a >= 256) row[sx] = swapped[sx & 3];
+        else if (a > 0) mixPixel(row + sx, c[sx & 3], a);
+      }
+    };
+    curved(from, left);
+    if (alpha >= 256) for (int sx = left; sx < right; sx++) row[sx] = swapped[sx & 3];
+    else if (alpha > 0) for (int sx = left; sx < right; sx++) mixPixel(row + sx, c[sx & 3], alpha);
+    curved(right, to);
   }
 }
 static void box(int x, int y, int w, int h, float r, uint32_t hex, int alpha = 256) {
@@ -54,6 +64,8 @@ static void box(int x, int y, int w, int h, float r, uint32_t hex, int alpha = 2
 
 // Fills the strip with a gradient, plus a faint woven texture if `linen`.
 static void smoothBackground(const Grad &g, bool linen) {
+  uint8_t weave[W];  // which of the three shades each column gets
+  for (int x = 0; x < W; x++) weave[x] = linen ? hash32(x + 7) % 3 : 1;
   for (int y = 0; y < bandHeight; y++) {
     int sy = bandY + y;
     uint32_t hex = gradAt(g, sy);
@@ -61,7 +73,7 @@ static void smoothBackground(const Grad &g, bool linen) {
     uint16_t c[3][4], *row = bandRow(sy);
     for (int k = 0; k < 3; k++)
       for (int i = 0; i < 4; i++) c[k][i] = swap16(dithered(hex, i, sy, linen ? rowLight + k * 2 - 2 : 0));
-    for (int x = 0; x < W; x++) row[x] = c[linen ? hash32(x + 7) % 3 : 1][x & 3];
+    for (int x = 0; x < W; x++) row[x] = c[weave[x]][x & 3];
   }
 }
 

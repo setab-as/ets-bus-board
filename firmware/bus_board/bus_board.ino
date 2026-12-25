@@ -23,10 +23,13 @@
 #include <time.h>
 #include <esp_core_dump.h>
 
+#include "body_reader.h"
 #include "certs.h"
 #include "config.h"
 #include "secrets.h"
 #include "types.h"
+
+#pragma GCC optimize("O2")  // Arduino builds for size; drawing needs the speed, and there's flash to spare
 
 #ifndef SPOTIFY_CLIENT_ID  // no Spotify sign-in yet: the music screen stays off
 #define SPOTIFY_CLIENT_ID ""
@@ -105,6 +108,7 @@ void logf(const char *fmt, ...) {
 SemaphoreHandle_t dataLock;
 BusData busShared;      // written by the fetch task
 Weather wxShared;
+volatile uint32_t wxCount = 0;  // goes up with each new weather report
 volatile bool dataChanged = true;
 // The last bus fetch failed (or there's no Wi-Fi), and when one last worked.
 // The board keeps showing the old times, marked OFFLINE once they're a minute old.
@@ -114,6 +118,9 @@ const uint32_t OFFLINE_AFTER_MS = 60000;
 volatile bool wantBusSoon = true;  // set by the screen logic: fetch often
 volatile uint32_t drawMs = 0;      // slowest screen draw since the last diag line
 volatile uint32_t musicEvery = 0;  // how often to check Spotify (0 = don't)
+// Largest free block of memory, measured while no secure connection is open.
+volatile uint32_t freeBlock = UINT32_MAX;
+const uint32_t LOW_BLOCK = 32000;  // below this, secure downloads stop fitting
 
 char statusBuf[48] = "Connecting to Wi-Fi";  // shown when there's no data
 void setStatus(const String &msg) {
@@ -156,6 +163,7 @@ uint32_t parseHex(const char *s, uint32_t fallback) {
 }
 
 bool getJson(const String &path, JsonDocument &doc) {
+  spotifyClose();  // make room for this connection
   WiFiClientSecure client;
   client.setCACert(ROOT_CAS);
   HTTPClient http;
@@ -229,6 +237,7 @@ bool fetchWeather() {
   w.text = (const char *)(d["text"] | "");
   xSemaphoreTake(dataLock, portMAX_DELAY);
   wxShared = w;
+  wxCount = wxCount + 1;
   dataChanged = true;
   xSemaphoreGive(dataLock);
   return true;
@@ -236,11 +245,12 @@ bool fetchWeather() {
 
 // Runs on core 0: keeps Wi-Fi up and the data fresh.
 void fetchTask(void *) {
-  uint32_t lastBus = 0, lastWx = 0, offlineSince = millis();
+  uint32_t lastBus = 0, lastWx = 0, wxEvery = 0, offlineSince = millis();
   bool firstBus = true, firstWx = true;
   for (;;) {
     if (WiFi.status() != WL_CONNECTED) {
       busFailing = true;
+      spotifyClose();
       setStatus(millis() - offlineSince > 20000 ? String("Can't join ") + WIFI_SSID : String("Connecting to Wi-Fi"));
       vTaskDelay(pdMS_TO_TICKS(500));
       continue;
@@ -263,18 +273,20 @@ void fetchTask(void *) {
       firstBus = false;
       lastBus = millis();
     }
-    if (firstWx || now - lastWx >= WEATHER_REFRESH) {
-      fetchWeather();
+    if (firstWx || now - lastWx >= wxEvery) {
+      wxEvery = fetchWeather() ? WEATHER_REFRESH : WEATHER_RETRY;
       firstWx = false;
       lastWx = millis();
     }
     spotifyTick(musicEvery);
+    if (freeBlock < LOW_BLOCK) spotifyClose();  // memory is tight: don't hold on to the connection
     static uint32_t lastDiag = 0;
     if (millis() - lastDiag > 30000) {  // diagnostics: stack headroom and art checksum
       lastDiag = millis();
-      logf("diag: up %lu min, fetch stack free %u, loop stack free %u, heap %u, largest block %u, slowest draw %u ms, art sum %08x\n",
+      logf("diag: up %lu min, fetch stack free %u, loop stack free %u, heap %u, largest block %u (%u with Spotify closed), slowest draw %u ms, art sum %08x\n",
            millis() / 60000, (unsigned)uxTaskGetStackHighWaterMark(nullptr), (unsigned)uxTaskGetStackHighWaterMark(loopTaskHandle),
-           ESP.getFreeHeap(), ESP.getMaxAllocHeap(), (unsigned)drawMs, (unsigned)artChecksum());
+           ESP.getFreeHeap(), ESP.getMaxAllocHeap(), (unsigned)freeBlock, (unsigned)drawMs, (unsigned)artChecksum());
+      logSpotifyStats();
       drawMs = 0;
     }
     vTaskDelay(pdMS_TO_TICKS(250));
@@ -667,6 +679,7 @@ void drawClock(const Weather &w, time_t now, bool night, float t) {
 Screen override = S_BUS;
 bool musicShowing = false;  // something is playing (or was paused under a minute ago)
 uint32_t overrideUntil = 0;
+bool redraw = false;  // something else was drawn over the screen
 
 bool inWindow(int minute, int from, int to) {
   return from <= to ? (minute >= from && minute < to) : (minute >= from || minute < to);
@@ -766,6 +779,7 @@ void setup() {
   ArduinoOTA.setHostname("bus-board");
   ArduinoOTA.setPassword(OTA_PASSWORD);
   ArduinoOTA.onStart([]() { showMessage("Updating", "Don't unplug the board"); });
+  ArduinoOTA.onError([](ota_error_t) { redraw = true; });  // take the message off again
   ArduinoOTA.onProgress([](unsigned int done, unsigned int total) {
     static int last = -1;
     int pct = done * 100 / total;
@@ -780,6 +794,13 @@ void setup() {
   logf("bus board started, heap %u, largest block %u\n", ESP.getFreeHeap(), ESP.getMaxAllocHeap());
 }
 
+// True if nothing on this screen moves, so it only changes when the minute does.
+bool isStill(Screen s, const Weather &w) {
+  if (!clockSet()) return false;
+  if (s == S_NIGHT) return true;
+  Kind k = kindOf(w);
+  return s == S_CLOCK && (k == K_NONE || k == K_FOG || (k == K_CLEAR && w.isDay));
+}
 uint32_t frameEvery(Screen s, const Weather &w, const Track &t) {
   if (s == S_BUS) return 500;  // the countdown and the LEAVE NOW flash
   if (s == S_MUSIC) return t.playing ? (NEW_THEME ? 500 : 200) : 1000;  // level bars and progress
@@ -794,7 +815,8 @@ uint32_t frameEvery(Screen s, const Weather &w, const Track &t) {
 
 void loop() {
   static Screen lastScreen = S_NIGHT;
-  static uint32_t lastDraw = 0;
+  static uint32_t lastDraw = 0, wxCopied = 0, wxDrawn = 0;
+  static time_t minuteDrawn = 0;
   static bool loggedIp = false;
   static BusData b;
   static Weather w;
@@ -835,6 +857,7 @@ void loop() {
     xSemaphoreTake(dataLock, portMAX_DELAY);
     b = busShared;
     w = wxShared;
+    wxCopied = wxCount;
     copyTrack(t);
     dataChanged = false;
     xSemaphoreGive(dataLock);
@@ -856,7 +879,7 @@ void loop() {
   // stop fitting. Restart quietly while the night clock is showing: once a day
   // at 4 am, or sooner if memory gets too tight. Takes a few seconds.
   static uint32_t lowSince = 0;
-  if (ESP.getMaxAllocHeap() < 32000) { if (!lowSince) lowSince = millis(); } else lowSince = 0;
+  if (freeBlock < LOW_BLOCK) { if (!lowSince) lowSince = millis(); } else lowSince = 0;
   if (s == S_NIGHT && clockSet()) {
     struct tm lt;
     localtime_r(&now, &lt);
@@ -870,7 +893,11 @@ void loop() {
   }
 
   uint32_t ms = millis();
-  if (changed || s != lastScreen || ms - lastDraw >= frameEvery(s, w, t)) {
+  if (s == S_CLOCK || s == S_NIGHT) changed = wxCopied != wxDrawn;  // new bus times or music don't show here
+  bool due = isStill(s, w) ? now / 60 != minuteDrawn : ms - lastDraw >= frameEvery(s, w, t);
+  if (changed || redraw || due || s != lastScreen) {
+    wxDrawn = wxCopied;
+    redraw = false;
     if (NEW_THEME) {
       if (s == S_BUS) drawBusNew(b, now, ms);
       else if (s == S_MUSIC) drawMusicNew(t, now);
@@ -882,6 +909,7 @@ void loop() {
     }
     drawMs = max((uint32_t)drawMs, millis() - ms);
     lastDraw = ms;
+    minuteDrawn = now / 60;
     lastScreen = s;
   }
   delay(5);

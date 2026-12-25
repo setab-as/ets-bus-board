@@ -45,6 +45,28 @@ static Preferences spotifyPrefs;
 static String accessToken, refreshToken;
 static uint32_t accessUntil = 0, spotifyWaitUntil = 0;
 
+// The connection to Spotify's API is kept open between checks: opening a new one takes
+// longer than the check itself.
+static WiFiClientSecure apiClient;
+static HTTPClient apiHttp;
+static bool apiOpen = false;
+static uint32_t apiRequests = 0, apiOpened = 0, apiMs = 0;  // for the log
+
+// Closes it. This has to come before any other download, because two secure connections
+// don't fit in memory at once.
+void spotifyClose() {
+  if (apiOpen) apiClient.stop();
+  apiOpen = false;
+  freeBlock = ESP.getMaxAllocHeap();
+}
+
+void logSpotifyStats() {
+  if (!apiRequests) return;
+  logf("diag: Spotify %u requests on %u new connections, %u ms each\n", (unsigned)apiRequests, (unsigned)apiOpened,
+       (unsigned)(apiMs / apiRequests));
+  apiRequests = apiOpened = apiMs = 0;
+}
+
 // Checksum of the stored album art, to spot anything changing it outside a decode.
 uint32_t artChecksum() {
   uint32_t h = 2166136261u;
@@ -117,6 +139,7 @@ static void needsReconnect() {
 }
 
 static bool refreshAccess() {
+  spotifyClose();
   WiFiClientSecure client;
   client.setCACert(SPOTIFY_CAS);
   HTTPClient http;
@@ -145,54 +168,44 @@ static bool refreshAccess() {
   return accessToken.length() > 0;
 }
 
-// Feeds a reply to ArduinoJson, waiting through pauses in the download (the
-// queue reply is large and arrives in bursts) instead of stopping at the first gap.
-struct WaitingReader {
-  WiFiClient *s;
-  int read() {
-    uint32_t start = millis();
-    while (!s->available()) {
-      if (!s->connected() || millis() - start > 8000) return -1;
-      delay(1);
-    }
-    return s->read();
-  }
-  size_t readBytes(char *buf, size_t n) {
-    size_t got = 0;
-    while (got < n) {
-      int c = read();
-      if (c < 0) break;
-      buf[got++] = (char)c;
-    }
-    return got;
-  }
-};
-
 // GET an api.spotify.com path, keeping only the parts of the reply in `filter`.
 static int spotifyGet(const String &path, JsonDocument &doc, JsonDocument &filter) {
   if (accessToken == "" || (int32_t)(millis() - accessUntil) >= 0)
     if (!refreshAccess()) return -1;
-  for (int attempt = 0; attempt < 2; attempt++) {
-    WiFiClientSecure client;
-    client.setCACert(SPOTIFY_CAS);
-    HTTPClient http;
-    http.useHTTP10(true);  // no chunked replies, so the JSON can be read as it arrives
-    http.setTimeout(10000);
-    if (!http.begin(client, "https://api.spotify.com/v1" + path)) return -1;
-    http.addHeader("Authorization", "Bearer " + accessToken);
-    const char *keep[] = {"Retry-After"};
-    http.collectHeaders(keep, 1);
-    int code = http.GET();
+  bool refreshed = false;
+  for (int attempt = 0; attempt < 3; attempt++) {
+    uint32_t t0 = millis();
+    bool reused = apiOpen && apiClient.connected();
+    apiClient.setCACert(SPOTIFY_CAS);
+    apiHttp.setTimeout(10000);
+    if (!apiHttp.begin(apiClient, "https://api.spotify.com/v1" + path)) return -1;
+    apiHttp.addHeader("Authorization", "Bearer " + accessToken);
+    const char *keep[] = {"Retry-After", "Transfer-Encoding"};
+    apiHttp.collectHeaders(keep, 2);
+    apiOpen = true;
+    int code = apiHttp.GET();
+    apiRequests++;
+    if (!reused) apiOpened++;
     if (code == 200) {
-      WaitingReader reader{http.getStreamPtr()};
+      BodyReader<WiFiClient> reader(*apiHttp.getStreamPtr(), apiHttp.getSize(),
+                                    apiHttp.header("Transfer-Encoding").equalsIgnoreCase("chunked"));
       DeserializationError err = deserializeJson(doc, reader, DeserializationOption::Filter(filter));
-      http.end();
+      bool whole = !err && reader.finish();
+      apiHttp.end();
+      if (!whole) spotifyClose();  // the rest of this reply would end up in the next one
+      apiMs += millis() - t0;
       if (err) logf("Spotify %s: reply unreadable (%s)\n", path.substring(0, 24).c_str(), err.c_str());
       return err ? -2 : 200;
     }
-    if (code == 429) spotifyWaitUntil = millis() + max(5L, http.header("Retry-After").toInt()) * 1000UL;
-    http.end();
-    if (code == 401 && attempt == 0 && refreshAccess()) continue;
+    if (code == 429) spotifyWaitUntil = millis() + max(5L, apiHttp.header("Retry-After").toInt()) * 1000UL;
+    apiHttp.end();
+    if (code != 204) spotifyClose();
+    apiMs += millis() - t0;
+    if (code < 0 && reused) continue;  // Spotify had closed the old connection: use a new one
+    if (code == 401 && !refreshed && refreshAccess()) {
+      refreshed = true;
+      continue;
+    }
     if (code != 204) logf("Spotify %s -> %d\n", path.substring(0, 24).c_str(), code);
     return code;
   }
@@ -248,6 +261,7 @@ static int artOutput(JDEC *jd, void *bitmap, JRECT *r) {
 
 static bool downloadArt(const String &url) {
   if (!artBuf) return false;
+  spotifyClose();
   uint32_t t0 = millis(), blockBefore = ESP.getMaxAllocHeap();
   WiFiClientSecure client;
   client.setCACert(SPOTIFY_CAS);
@@ -292,9 +306,8 @@ void spotifyTick(uint32_t every) {
   static uint32_t lastPoll = 0, lastQueue = 0, lastPlaying = 0;
   static String lastUri, lastNext, failedArt;
   static uint32_t failedAt = 0, songEndsAt = 0;
-  if (!spotifyEnabled() || every == 0) return;
   uint32_t now = millis();
-  if ((int32_t)(now - spotifyWaitUntil) < 0) return;
+  if (!spotifyEnabled() || every == 0 || (int32_t)(now - spotifyWaitUntil) < 0) return spotifyClose();
   // Poll on the usual interval, and also right when the current song should end,
   // so the next one shows up without waiting for the next regular check.
   bool songOver = songEndsAt && (int32_t)(now - songEndsAt) >= 0;
@@ -369,15 +382,16 @@ void spotifyTick(uint32_t every) {
     publishTrack(t);
   }
 
-  // What's up next: once per song, and every minute in case the queue changed.
+  // What's up next: with each new song, and every 12 s in case the queue changed.
   if (t.active && (newSong || now - lastQueue > 12000)) {
     lastQueue = now;
     JsonDocument qf, q;
     qf["queue"][0]["name"] = true;
     qf["queue"][0]["artists"][0]["name"] = true;
     qf["queue"][0]["show"]["name"] = true;
-    lastNext = "";
+    if (newSong) lastNext = "";
     int qc = spotifyGet("/me/player/queue", q, qf);
+    if (qc == 200) lastNext = "";  // if the request failed, keep showing the last answer
     if (qc == 200 && !q["queue"].size()) logf("Spotify queue: empty\n");
     if (qc == 200 && q["queue"].size()) {
       JsonObject n = q["queue"][0];

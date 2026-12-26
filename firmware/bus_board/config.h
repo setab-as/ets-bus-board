@@ -29,8 +29,11 @@
 
 #define TZ_INFO "<-06>6"  // Alberta time: UTC-6 all year, no clock changes (like Saskatchewan)
 
-// Look of the screens: 1 = the new theme, dark and glossy (new_theme.ino), 0 = the original flat look.
-#define NEW_THEME 1
+// Look of the screens.
+#define LOOK_ORIGINAL 0  // the original flat look
+#define LOOK_NEW 1       // the new theme, dark and glossy (new_theme.ino)
+#define LOOK_PLAIN 2     // white on black with large words (plain_look.ino)
+#define LOOK LOOK_PLAIN
 
 // Screen
 #define ROTATION 3            // landscape, USB port on the left

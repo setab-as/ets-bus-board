@@ -153,7 +153,7 @@ Notes:
   GTFS-Realtime), under the City of Edmonton's Open Data Terms of Use.
 - Weather: [Open-Meteo](https://open-meteo.com/) (CC BY 4.0).
 - Music: Spotify Web API. This project isn't affiliated with Spotify or ETS.
-- Smooth letters in the new theme: GNU FreeFont (FreeSans), GPLv3 with the font
+- Smooth letters in the new theme and the plain look: GNU FreeFont (FreeSans), GPLv3 with the font
   exception.
 - Korean, Japanese and Chinese text: GNU Unifont, via U8g2_for_Adafruit_GFX.
 

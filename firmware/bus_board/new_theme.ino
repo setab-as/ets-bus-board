@@ -1,4 +1,4 @@
-// The new theme (NEW_THEME in config.h): black gloss bars, dark panels, slightly
+// The new theme (LOOK_NEW in config.h): black gloss bars, dark panels, slightly
 // pressed-in letters, and a big clock over the animated weather.
 //
 // Same data and rules as the original screens in bus_board.ino and music.ino. It uses

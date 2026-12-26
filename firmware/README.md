@@ -66,11 +66,16 @@ logged. It also takes a few commands:
 
 ## Look
 
-`NEW_THEME` in `bus_board/config.h` picks the look: `1` for the new theme, dark and
-glossy (`new_theme.ino`), `0` for the original flat one. The new theme uses smooth-edged
-letters stored in flash (`smooth_fonts.h`, made by `make_fonts.py`) and works out its
-gradients while drawing, so it needs no extra memory. The log's `slowest draw` shows
-how long a screen takes to draw.
+`LOOK` in `bus_board/config.h` picks the look:
+
+- `LOOK_PLAIN`: white on black with large words, a solid colour for the leave bar, and the
+  moving weather behind the whole clock screen (`plain_look.ino`).
+- `LOOK_NEW`: the new theme, dark and glossy (`new_theme.ino`).
+- `LOOK_ORIGINAL`: the original flat one.
+
+The first two use smooth-edged letters stored in flash (`smooth_fonts.h`, made by
+`make_fonts.py`) and work out their gradients while drawing, so they need no extra memory.
+The log's `slowest draw` shows how long a screen takes to draw.
 
 ## Display and memory notes
 

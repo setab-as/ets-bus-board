@@ -1,4 +1,4 @@
-// Smooth drawing for the new theme: gradients, rounded boxes, shapes and text with
+// Smooth drawing for the new theme and the plain look: gradients, rounded boxes, shapes and text with
 // soft edges. Everything is worked out while drawing into the strip (`band`), so it
 // needs no buffers of its own. Coordinates are screen pixels.
 #pragma once

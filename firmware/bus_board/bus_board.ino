@@ -5,7 +5,9 @@
 //   - Clock: time, date and Edmonton weather over a background for the weather
 //   - Now Playing: what's on Spotify (music.ino), when something is playing
 //   - Night: the clock, dimmed
-// Screens switch by time of day (config.h); a tap switches for 2 minutes.
+//   - Timer (timer_screen.ino): type a time and count it down
+// Screens switch by time of day (config.h); a tap on the right or left half goes to the
+// next or previous one for 2 minutes. A timer that's on keeps its screen.
 //
 // Data comes from the cloud server (API_BASE) over HTTPS, fetched on the
 // other CPU core so drawing never stalls. Updates can go over Wi-Fi (OTA).
@@ -26,6 +28,7 @@
 #include "body_reader.h"
 #include "certs.h"
 #include "config.h"
+#include "countdown.h"
 #include "secrets.h"
 #include "types.h"
 
@@ -682,6 +685,7 @@ Screen override = S_BUS;
 bool musicShowing = false;  // something is playing (or was paused under a minute ago)
 uint32_t overrideUntil = 0;
 bool redraw = false;  // something else was drawn over the screen
+Countdown countdown;  // the timer
 
 bool inWindow(int minute, int from, int to) {
   return from <= to ? (minute >= from && minute < to) : (minute >= from || minute < to);
@@ -700,6 +704,7 @@ Screen autoScreen(time_t now) {
   return S_CLOCK;
 }
 Screen currentScreen(time_t now) {
+  if (countdown.on()) return S_TIMER;  // running, paused or flashing: stay until it's stopped
   if (overrideUntil && millis() < overrideUntil) return override;
   overrideUntil = 0;
   return autoScreen(now);
@@ -714,19 +719,21 @@ bool busSoon(time_t now) {  // fetch often around the bus window
 }
 
 void handleTouch(time_t now) {
-  static bool wasDown = false;
-  static uint32_t lastTap = 0;
-  bool down = touch.touched();
-  if (down && !wasDown && millis() - lastTap > 300) {
-    lastTap = millis();
-    // Tap: bus times -> Now Playing -> clock -> bus times
-    Screen cur = currentScreen(now);
-    Screen next = cur == S_BUS ? S_MUSIC : cur == S_MUSIC ? S_CLOCK : S_BUS;
-    if (next == S_MUSIC && !spotifyEnabled()) next = S_CLOCK;
-    override = next;
-    overrideUntil = millis() + TAP_OVERRIDE_MS;
-  }
-  wasDown = down;
+  static TapDetector taps;
+  if (!taps.update(touch.touched(), millis())) return;
+  delay(10);  // let the finger settle: the first reading of a press can be off
+  TS_Point p = touch.getPoint();
+  int x = toPixel(p.x, TOUCH_X_MIN, TOUCH_X_MAX, W), y = toPixel(p.y, TOUCH_Y_MIN, TOUCH_Y_MAX, H);
+  logf("tap at %d,%d (raw %d,%d)\n", x, y, p.x, p.y);
+
+  // Left half: the previous screen. Right half: the next one. On the timer, its buttons come first.
+  Screen cur = currentScreen(now);
+  char key = cur == S_TIMER ? countdown.hit(x, y) : x < W / 2 ? '<' : '>';
+  if (key == '<' || key == '>') cur = neighbour(cur, key == '>', spotifyEnabled());
+  else if (key) countdown.press(key, millis());
+  override = cur;
+  overrideUntil = millis() + TAP_OVERRIDE_MS;
+  redraw = true;
 }
 
 void setBrightness(uint8_t level) {
@@ -819,6 +826,7 @@ uint32_t frameEvery(Screen s, const Weather &w, const Track &t) {
 void loop() {
   static Screen lastScreen = S_NIGHT;
   static uint32_t lastDraw = 0, wxCopied = 0, wxDrawn = 0;
+  static uint32_t timerDrawn = 0;
   static time_t minuteDrawn = 0;
   static bool loggedIp = false;
   static BusData b;
@@ -870,7 +878,9 @@ void loop() {
 
   time_t now = time(nullptr);
   handleTouch(now);
+  countdown.tick(millis());
   Screen s = currentScreen(now);
+  if (s != S_TIMER) countdown.fresh = true;  // typing starts over the next time it's opened
   Screen byTime = autoScreen(now);
   wantBusSoon = s == S_BUS || busSoon(now);
   // Check Spotify often on its screen, every 5 s in the day, 10 s at night.
@@ -898,10 +908,17 @@ void loop() {
   uint32_t ms = millis();
   if (s == S_CLOCK || s == S_NIGHT) changed = wxCopied != wxDrawn;  // new bus times or music don't show here
   bool due = isStill(s, w) ? now / 60 != minuteDrawn : ms - lastDraw >= frameEvery(s, w, t);
+  if (s == S_TIMER) {  // only when the number, the flash or the clock changes
+    changed = false;
+    due = countdown.shows(ms) != timerDrawn || now / 60 != minuteDrawn;
+  }
   if (changed || redraw || due || s != lastScreen) {
     wxDrawn = wxCopied;
     redraw = false;
-    if (LOOK == LOOK_PLAIN) {
+    timerDrawn = countdown.shows(ms);
+    if (s == S_TIMER) {
+      drawTimer(now, ms);
+    } else if (LOOK == LOOK_PLAIN) {
       if (s == S_BUS) drawBusPlain(b, now, ms);
       else if (s == S_MUSIC) drawMusicPlain(t, now);
       else drawClockPlain(w, now, s == S_NIGHT, ms / 1000.0f);

@@ -3,6 +3,7 @@
 #pragma once
 #include <Arduino.h>
 #include <time.h>
+#include "screens.h"
 
 // A vertical gradient: top colour, middle colour at `stop` (0..1), bottom colour.
 struct Grad {
@@ -32,7 +33,6 @@ struct Weather {
 };
 
 enum Kind { K_NONE, K_CLEAR, K_PARTLY, K_CLOUDY, K_FOG, K_RAIN, K_SNOW, K_STORM };
-enum Screen { S_BUS, S_MUSIC, S_CLOCK, S_NIGHT };
 
 // What Spotify is playing, as the board shows it.
 struct Track {

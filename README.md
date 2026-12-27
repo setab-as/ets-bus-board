@@ -20,8 +20,9 @@ board). It hangs on a wall and switches screens by time of day:
 | Night (10 pm–7 am; 11 pm–10 am on Friday and Saturday nights) | Dim clock, unless music is playing |
 | Any other time | Now Playing from Spotify if music is on, otherwise clock and weather |
 
-A tap cycles through the screens for 2 minutes. The hours are set in
-`firmware/bus_board/config.h` (the mock has its own settings on the page).
+A tap on the right half goes to the next screen and a tap on the left half to the
+previous one, for 2 minutes. The hours are set in `firmware/bus_board/config.h`
+(the mock has its own settings on the page, and a tap anywhere goes to the next).
 
 **Bus times:** the next bus as a big countdown plus the following three,
 **LIVE** from ETS's real-time feed when available, otherwise **SCHEDULED**,
@@ -37,6 +38,10 @@ what's up next. Korean, Japanese and Chinese titles are supported.
 
 **Clock:** time, date and current weather, with a background that changes with
 the weather.
+
+**Timer** (on the board only, one tap past the clock): type a time up to 99:59 on a
+keypad. The countdown keeps the screen until it's over or reset, then the screen
+flashes yellow and the back glow red until you tap it.
 
 The project has three parts:
 

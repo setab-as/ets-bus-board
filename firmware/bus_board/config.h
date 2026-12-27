@@ -49,8 +49,8 @@
 #define TAP_OVERRIDE_MS (2 * 60000)   // a tap switches screens for 2 minutes
 #define SOON_WINDOW_MIN 180           // further out than this, show clock times
 
-// Touch calibration: raw readings at the screen edges.
-#define TOUCH_X_MIN 200
-#define TOUCH_X_MAX 3900
-#define TOUCH_Y_MIN 240
-#define TOUCH_Y_MAX 3800
+// Touch calibration: raw readings at the screen edges, worked out from presses on known keys.
+#define TOUCH_X_MIN 554
+#define TOUCH_X_MAX 4064
+#define TOUCH_Y_MIN 220
+#define TOUCH_Y_MAX 3690

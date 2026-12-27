@@ -1,6 +1,7 @@
 // Back LED glow: the RGB LED on the back of the board lights up the wall behind it.
 //   - Bus screen: amber when it's nearly time to leave, breathing red when it's time to go
 //   - Now Playing: the main colour of the album cover (dimmer when paused)
+//   - Timer: flashing red with the screen when time's up
 //   - Everything else: off
 
 const int LED_R = 22, LED_G = 16, LED_B = 17;  // E32R28T: red is on IO22 (not 4 like most CYDs); on when low
@@ -82,6 +83,11 @@ void glowTick(Screen s, const BusData &b, const Track &t, time_t now) {
   float dt = (ms - last) / 1000.0f;
   last = ms;
 
+  if (GLOW_ON && countdown.phase == Countdown::DONE) {  // straight on and off, not eased
+    cr = countdown.lit(ms) ? GLOW_MAX : 0;
+    cg = cb = 0;
+    return glowWrite(cr, cg, cb);
+  }
   if (whiteTestUntil && (int32_t)(whiteTestUntil - ms) <= 0) whiteTestUntil = 0;
   uint32_t colour = 0;
   float level = 0;

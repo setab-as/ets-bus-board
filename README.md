@@ -5,14 +5,14 @@ runs on a 2.8" ESP32 touchscreen and shows live bus times in the morning, then
 Spotify, the clock and the weather for the rest of the day.
 
 <p align="center">
-  <img src="docs/images/now-playing-red-glow.webp" width="49%" alt="Now Playing screen on the board, with the back LED glowing red to match the album cover">
-  <img src="docs/images/clock-weather.webp" width="49%" alt="Clock and weather screen: 5:39 PM, Sunday, December 20, -8 degrees and partly cloudy">
+  <img src="docs/images/bus-times.webp" width="49%" alt="Bus times screen: route 99 to Example Centre in 12 minutes, at 7:54, 2 minutes late, then buses in 27 and 42 minutes, and a green bar that says to leave in 7 minutes">
+  <img src="docs/images/now-playing.webp" width="49%" alt="Now Playing screen, with album art, the song and artist, a progress bar and the next song">
 </p>
 <p align="center">
-  <img src="docs/images/now-playing-pink-glow.webp" width="49%" alt="Now Playing screen with a pink back glow">
-  <img src="docs/images/now-playing-next-song.webp" width="49%" alt="Now Playing screen near the end of a song, showing the next song">
+  <img src="docs/images/clock.webp" width="49%" alt="Clock and weather screen: 2:53, Sunday, December 27, -8 degrees and partly cloudy, over a blue sky with clouds">
+  <img src="docs/images/timer.webp" width="49%" alt="Timer screen: 12:30 typed in, a green Start button and a number keypad">
 </p>
-<p align="center"><em>The photos show the original look. The board now uses a plainer one by default (see <a href="firmware/README.md#look">Look</a>).</em></p>
+<p align="center"><em>Drawn by the board's own code on a PC. The route, bus times and weather are made up.</em></p>
 
 ## Contents
 

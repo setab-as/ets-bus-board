@@ -23,7 +23,7 @@ Spotify, the clock and the weather for the rest of the day.
 - [Keeping the schedule current](#keeping-the-schedule-current)
 - [Project files](#project-files)
 - [Data and credits](#data-and-credits)
-- [Licence](#licence)
+- [License](#license)
 
 ## What it shows
 
@@ -228,6 +228,6 @@ The firmware tests need `g++` and are skipped without it.
 
 This project isn't affiliated with ETS or Spotify.
 
-## Licence
+## License
 
 MIT. See [LICENSE](LICENSE).

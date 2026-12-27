@@ -287,8 +287,9 @@ static void plainSun(float cx, float cy, float r, float from, float to, float ha
   }
 }
 static void plainMoon(float cx, float cy, float k) {
+  // A disc with a slightly smaller one cut out of its upper right, which leaves a slim crescent.
   shape(cx - 18 * k, cy - 18 * k, cx + 18 * k, cy + 18 * k, [=](float x, float y) {
-    return max(hypotf(x - cx, y - cy) - 18 * k, 14 * k - hypotf(x - cx - 16.7f * k, y - cy + 8 * k));
+    return max(hypotf(x - cx, y - cy) - 18 * k, 15 * k - hypotf(x - cx - 6.06f * k, y - cy + 3.5f * k));
   }, 0xF2EDC8);
 }
 static void plainBolt(float x0, float y0) {
@@ -312,11 +313,11 @@ static void plainIcon(Kind k, bool day, int x0, int y0) {
   switch (k) {
     case K_CLEAR:
       if (day) plainSun(x0 + 24, y0 + 24, 10, 15, 21, 2);
-      else plainMoon(x0 + 24, y0 + 24, 1);
+      else plainMoon(x0 + 26, y0 + 24, 1);
       break;
     case K_PARTLY:
       if (day) plainSun(x0 + 32, y0 + 16, 8, 11, 14, 1.5f);
-      else plainMoon(x0 + 34, y0 + 16, 0.75f);
+      else plainMoon(x0 + 33, y0 + 15, 0.8f);
       plainCloud(x0 - 2, y0 + 10, 0.95f, WHITE);
       break;
     case K_CLOUDY:

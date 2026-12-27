@@ -26,7 +26,9 @@ For the ELEGOO 2.8" ESP32 display (E32R28T, a "Cheap Yellow Display" type board)
    Wi-Fi, your Vercel address (`API_BASE`), the board key and an update password.
    Git ignores `secrets.h`.
 
-3. For Now Playing: stop the mock server, then run `python firmware/spotify_login.py`
+3. For Now Playing: connect Spotify in the mock first (see the main
+   [README](../README.md#2-try-the-mock)), because the board uses the same Spotify app.
+   Then stop the mock server, run `python firmware/spotify_login.py`
    and approve the board in the browser. It adds the board's Spotify sign-in to
    `secrets.h`. Without it, the music screen stays off.
 

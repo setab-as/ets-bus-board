@@ -1,8 +1,8 @@
 # ETS bus board
 
-A small departure sign for one Edmonton Transit (ETS) stop, built on a
-2.8" ESP32 touchscreen (the ELEGOO E32R28T, a "Cheap Yellow Display" type
-board). It hangs on a wall and switches screens by time of day:
+A wall-mounted departure sign for one Edmonton Transit Service (ETS) stop. It
+runs on a 2.8" ESP32 touchscreen and shows live bus times in the morning, then
+Spotify, the clock and the weather for the rest of the day.
 
 <p align="center">
   <img src="docs/images/now-playing-red-glow.webp" width="49%" alt="Now Playing screen on the board, with the back LED glowing red to match the album cover">
@@ -12,156 +12,222 @@ board). It hangs on a wall and switches screens by time of day:
   <img src="docs/images/now-playing-pink-glow.webp" width="49%" alt="Now Playing screen with a pink back glow">
   <img src="docs/images/now-playing-next-song.webp" width="49%" alt="Now Playing screen near the end of a song, showing the next song">
 </p>
-<p align="center"><em>Now Playing lights the wall in the album cover's colour; clock and weather when nothing is playing.</em></p>
+<p align="center"><em>The photos show the original look. The board now uses a plainer one by default (see <a href="firmware/README.md#look">Look</a>).</em></p>
+
+## Contents
+
+- [What it shows](#what-it-shows)
+- [How it works](#how-it-works)
+- [Getting started](#getting-started)
+- [Settings](#settings)
+- [Keeping the schedule current](#keeping-the-schedule-current)
+- [Project files](#project-files)
+- [Data and credits](#data-and-credits)
+- [Licence](#licence)
+
+## What it shows
+
+| Screen | What's on it |
+|---|---|
+| **Bus times** | Minutes until the next bus, whether it's on time, the two buses after it, and a bar that says when to leave |
+| **Now Playing** | Album art, title, artist, progress and the next song from Spotify, including Korean, Japanese and Chinese titles |
+| **Clock** | Time, date and current weather, over a moving background that matches the weather |
+| **Timer** | A keypad for any time up to 99:59, then a large countdown |
+
+Bus times come from ETS's live feed when it has them, and from the schedule
+otherwise. If the board can't reach the server, it marks the times as offline.
+
+**The screen changes by time of day:**
 
 | When | Screen |
 |---|---|
-| Weekday mornings (7:00–9:00) | Bus times for your stop |
-| Night (10 pm–7 am; 11 pm–10 am on Friday and Saturday nights) | Dim clock, unless music is playing |
-| Any other time | Now Playing from Spotify if music is on, otherwise clock and weather |
+| Weekdays, 7 am to 9 am | Bus times |
+| Night: 10 pm to 7 am, or 11 pm to 10 am on Friday and Saturday nights | Dimmed clock, or Now Playing if music is on |
+| Any other time | Now Playing if music is on, otherwise the clock |
 
-A tap on the right half goes to the next screen and a tap on the left half to the
-previous one, for 2 minutes. The hours are set in `firmware/bus_board/config.h`
-(the mock has its own settings on the page, and a tap anywhere goes to the next).
+**To change screens yourself,** tap the right half for the next screen or the left
+half for the previous one. The board returns to its usual screen after 2 minutes. A
+timer keeps its screen until you stop or reset it.
 
-**Bus times:** the next bus as a big countdown plus the following three,
-**LIVE** from ETS's real-time feed when available, otherwise **SCHEDULED**,
-and a "when to leave" bar based on your walk time. If the board can't reach
-the server, it shows **OFFLINE** instead, and its times are only estimates.
+**The light on the back** glows onto the wall: amber when it's nearly time to leave,
+red when it's time to go or a timer ends, and the album cover's colour during music.
 
-**Back glow:** the RGB LED on the back of the board lights the wall: amber
-when it's nearly time to leave, pulsing red when it's time to go, and the
-album cover's colour while music plays.
-
-**Now Playing:** album art with a reflection, title, artist, progress and
-what's up next. Korean, Japanese and Chinese titles are supported.
-
-**Clock:** time, date and current weather, with a background that changes with
-the weather.
-
-**Timer** (on the board only, one tap past the clock): type a time up to 99:59 on a
-keypad. The countdown keeps the screen until it's over or reset, then the screen
-flashes yellow and the back glow red until you tap it.
+## How it works
 
 The project has three parts:
 
-- **`firmware/`**: the board itself (Arduino, ESP32). See
-  [firmware/README.md](firmware/README.md).
-- **`api/`**: a tiny server on Vercel's free plan. It merges the schedule with
-  ETS's live feed and fetches the weather, so the board doesn't have to.
-- **The mock** (`server.py` + `static/`): the same screens in a browser on
-  your PC, at the board's 320×240 size, for trying ideas without the hardware.
+1. **The board** (`firmware/`) draws the screens. It gets bus times and weather from
+   the server, and talks to Spotify directly.
+2. **The server** (`api/`) runs on Vercel's free plan. It combines ETS's schedule with
+   the live feed and looks up the weather, so the board has less to do.
+3. **The mock** (`server.py` and `static/`) shows the bus, music and clock screens in a
+   browser, so you can try them without the hardware. It has the original look and no
+   timer.
 
-## 1. Pick your stop and route
+## Getting started
 
-- **Stop ID:** the number on the sign at the stop, also shown in ETS's trip
-  planner and transit apps (e.g. `2002`, University Transit Centre).
-- **Route ID:** the route as ETS's GTFS data writes it: three digits for
-  regular routes (`004`, `008`) and the full name for others (`110X`).
-- **Direction:** `0` or `1` (GTFS `direction_id`). The mock shows both
-  directions' destinations, so you can see which one you want.
+You can stop after step 2 if you only want to try the mock.
 
-Your stop never has to be committed: the schedule file is built from these
-settings and git ignores it.
+**You need:**
 
-## 2. Try the mock on your PC
+- Python 3.10 or newer
+- For the board: an ELEGOO E32R28T (a "Cheap Yellow Display" type board, with the
+  screen, touch and back light built in), a USB cable and a power adapter
+- For the server: free GitHub and Vercel accounts
+- For Now Playing on the board: Spotify Premium
 
-Needs Python 3.10+.
+### 1. Choose your stop and route
+
+| Setting | Where to find it | Example |
+|---|---|---|
+| **Stop ID** | On the sign at the stop, or in ETS's trip planner | `2002` (University Transit Centre) |
+| **Route ID** | The route as ETS's data writes it: three digits for regular routes, the full name for others | `004`, `110X` |
+| **Direction** | `0` or `1`. The mock shows where each one goes. | `0` |
+
+Your stop and route stay out of the repository: the schedule file made from them is
+ignored by git.
+
+### 2. Try the mock
+
+In PowerShell:
 
 ```powershell
+git clone https://github.com/setab-as/ets-bus-board.git
+cd ets-bus-board
 python -m venv .venv
 .venv\Scripts\pip install -r requirements.txt
 .venv\Scripts\python build_schedule.py --stop 2002 --route 004
 .venv\Scripts\python server.py
 ```
 
-Open http://localhost:8000. Options: `--port 8080`, `--direction 0|1|all`.
-`build_schedule.py` downloads ETS's schedule (about 20 MB) and keeps only your
-stop and route, in `data/schedule.json`.
+Then open http://localhost:8000.
 
-**Now Playing in the mock** uses whichever is available:
+`build_schedule.py` downloads ETS's schedule (about 20 MB) and keeps only your stop and
+route. `server.py` also takes `--port 8080` and `--direction 0`, `1` or `all`.
 
-- **The Spotify app on this PC (Windows, no setup):** read from Windows' media
-  controls.
-- **Your Spotify account (any device):** needs Spotify Premium on the account
-  that owns the developer app. Create an app at
-  https://developer.spotify.com/dashboard (choose **Web API**, redirect URI
-  `http://127.0.0.1:8000/callback`), paste its **Client ID** into the page and
-  click **Connect Spotify**. The Client ID and sign-in are saved in
-  `data/spotify.json`, which git ignores. No client secret is needed.
+<details>
+<summary><strong>Connecting Spotify (optional)</strong></summary>
 
-## 3. Put the server on Vercel
+The mock shows your music from whichever of these is available:
 
-The board gets bus times and weather from here, so your PC can stay off.
+- **The Spotify app on this PC** (Windows only). This needs no setup.
+- **Your Spotify account**, playing on any device. This needs Spotify Premium. Do this
+  one if you want Now Playing on the board, which uses the same Spotify app:
+  1. Create an app at https://developer.spotify.com/dashboard. Choose **Web API** and
+     set the redirect URI to `http://127.0.0.1:8000/callback`.
+  2. Paste the app's **Client ID** into the mock's page and click **Connect Spotify**.
 
-1. Fork this repo, sign in at https://vercel.com with GitHub, and import it
-   (**Add New → Project**). Leave the build settings as they are.
-2. Under **Settings → Environment Variables**, add:
-   - `BUS_STOP` and `BUS_ROUTE`: your stop and route from step 1.
-   - `BOARD_KEY`: a random key, made with
-     `python -c "import secrets; print(secrets.token_urlsafe(32))"`. Requests
-     without `?key=<value>` get a 403. Keep a copy in `board_key.txt` (ignored
-     by git) for the firmware.
-3. Redeploy. Each build downloads ETS's schedule and builds your stop's file
-   (`vercel.json` runs `build_schedule.py`).
+  The sign-in is saved in `data/spotify.json`, which git ignores. No client secret is
+  needed.
 
-Endpoints: `/api/departures?direction=0&key=...` and `/api/weather?key=...`.
-Answers are cached for 10 s (weather: 10 min), so ETS's feed is fetched at
-most a few times a minute. Keep that shorter than the board's 20 s between checks
-(`BUS_REFRESH_ACTIVE`), or it gets old bus times.
+</details>
 
-**Keeping the schedule current:** ETS publishes a new schedule every few
-months. A GitHub Action (`.github/workflows/refresh-schedule.yml`) rebuilds
-the Vercel deployment on the 1st of each month. To turn it on, create a deploy
-hook in Vercel (**Settings → Git → Deploy Hooks**, branch `main`) and save its
-URL as the repository secret `VERCEL_DEPLOY_HOOK`.
+### 3. Set up the server
 
-If ETS's download fails, the build fails (after a few retries) and Vercel keeps
-serving the last good deployment. To have the Action wait for the build and
-fail when it fails, so GitHub emails you, also add these repository secrets:
+1. Fork this repository. Sign in to https://vercel.com with GitHub and import your fork
+   with **Add New → Project**. Leave the build settings as they are.
+2. Make a private key, and keep a copy in `board_key.txt` (ignored by git):
 
-- `VERCEL_TOKEN`: an access token from https://vercel.com/account/tokens.
-- `VERCEL_PROJECT_ID`: from the Vercel project's **Settings → General**.
-- `VERCEL_TEAM_ID`: only if the project belongs to a Vercel team.
+   ```powershell
+   python -c "import secrets; print(secrets.token_urlsafe(32))"
+   ```
 
-Without them the Action still starts the rebuild but shows a warning that it
-couldn't check the result.
+3. In Vercel, under **Settings → Environment Variables**, add:
 
-## 4. Build the board
+   | Name | Value |
+   |---|---|
+   | `BUS_STOP` | Your stop ID |
+   | `BUS_ROUTE` | Your route ID |
+   | `BOARD_KEY` | The key from the previous step |
 
-The only hardware is the ELEGOO E32R28T board itself (screen, touch and the
-back LED are built in) and a USB cable and power adapter for it. See
-[firmware/README.md](firmware/README.md): libraries, `secrets.h`, Spotify
-sign-in, and uploading over USB or Wi-Fi.
+4. Redeploy, so the server is built with your settings.
 
-## How it works
+To check it, open `https://<your project>.vercel.app/api/departures?direction=0&key=<your key>`.
+You should see your bus times as JSON. Requests without the key get a 403 error.
 
-| File | What it does |
+### 4. Build the board
+
+Follow [firmware/README.md](firmware/README.md). It covers the Arduino libraries, your
+Wi-Fi and keys, the Spotify sign-in, and uploading over USB or Wi-Fi.
+
+For Now Playing on the board, connect your Spotify account in the mock first (step 2).
+
+## Settings
+
+The board's settings are in `firmware/bus_board/config.h`. Upload the firmware again
+after changing them.
+
+| Setting | What it does |
 |---|---|
-| `build_schedule.py` | Pulls one stop and route out of ETS's GTFS schedule into `data/schedule.json` (~30 KB instead of ~200 MB). |
-| `board_data.py` | Bus times (schedule + live feed) and weather. Used by both `server.py` and `api/`. |
-| `api/` + `vercel.json` | The Vercel functions for `/api/departures` and `/api/weather`. |
-| `server.py` | Runs the mock: the page plus `/api/departures`, `/api/now-playing` and `/api/weather`. |
-| `now_playing.py` | The mock's Spotify sign-in and "currently playing", with Windows' media controls as a fallback. |
-| `static/` | The mock screens (`index.html`, `style.css`, `app.js`). |
-| `firmware/` | The board's Arduino code, a screen test, and the board's Spotify sign-in script. |
-| `tests/` | Tests for the server and part of the firmware: `python -m unittest discover tests`. |
+| `DIRECTION` | Which way your bus goes |
+| `WALK_MIN` | Minutes it takes to walk to the stop, for the "when to leave" bar |
+| `BUS_FROM`, `BUS_TO` | When bus times show |
+| `NIGHT_FROM`, `NIGHT_TO` | When the clock is dimmed (`NIGHT_FROM_WEEKEND` and `NIGHT_TO_WEEKEND` for weekends) |
+| `LOOK` | The style of the screens |
+| `GLOW_ON` | Turns the light on the back on or off |
 
-Notes:
-- ETS's live feed covers buses only; LRT has no live data.
-- Weather is for the stop's rough area, rounded to about 1 km (`WEATHER_URL` in
+The mock has its own settings, on its page.
+
+## Keeping the schedule current
+
+ETS publishes a new schedule every few months. A GitHub Action can rebuild the server on
+the 1st of each month to pick it up:
+
+1. In Vercel, go to **Settings → Git → Deploy Hooks** and create a hook for the `main`
+   branch.
+2. In your GitHub fork, save the hook's URL as a repository secret named
+   `VERCEL_DEPLOY_HOOK`.
+
+If ETS's download fails, Vercel keeps serving the last version that worked.
+
+**Optional:** to get an email from GitHub when a rebuild fails, add these secrets too:
+
+| Secret | Value |
+|---|---|
+| `VERCEL_TOKEN` | An access token from https://vercel.com/account/tokens |
+| `VERCEL_PROJECT_ID` | From the Vercel project's **Settings → General** |
+| `VERCEL_TEAM_ID` | Only if the project belongs to a Vercel team |
+
+## Project files
+
+| Path | What it does |
+|---|---|
+| `firmware/` | The board's Arduino code, its Spotify sign-in script and a screen test |
+| `api/`, `vercel.json` | The server: `/api/departures` and `/api/weather` |
+| `board_data.py` | Bus times and weather, shared by the server and the mock |
+| `build_schedule.py` | Cuts ETS's full schedule (about 200 MB) down to one stop and route (about 30 KB) |
+| `server.py`, `static/` | The mock and its page |
+| `now_playing.py` | Spotify for the mock |
+| `tests/` | Tests for the server and part of the firmware |
+
+Run the tests with:
+
+```powershell
+.venv\Scripts\python -m unittest discover tests
+```
+
+The firmware tests need `g++` and are skipped without it.
+
+**Good to know:**
+
+- ETS's live feed covers buses only, not LRT.
+- The weather is for the stop's rough area, to about 1 km (`WEATHER_URL` in
   `board_data.py`).
+- The server reuses each answer for 10 seconds (10 minutes for weather). Keep that
+  shorter than the board's 20 seconds between checks (`BUS_REFRESH_ACTIVE`), or the
+  board shows old bus times.
 
 ## Data and credits
 
-- Schedule and live times: City of Edmonton / ETS open data (GTFS and
+- **Bus schedule and live times:** City of Edmonton / ETS open data (GTFS and
   GTFS-Realtime), under the City of Edmonton's Open Data Terms of Use.
-- Weather: [Open-Meteo](https://open-meteo.com/) (CC BY 4.0).
-- Music: Spotify Web API. This project isn't affiliated with Spotify or ETS.
-- Smooth letters in the new theme and the plain look: GNU FreeFont (FreeSans), GPLv3 with the font
-  exception.
-- Korean, Japanese and Chinese text: GNU Unifont, via U8g2_for_Adafruit_GFX.
+- **Weather:** [Open-Meteo](https://open-meteo.com/) (CC BY 4.0).
+- **Music:** Spotify Web API.
+- **Smooth letters:** GNU FreeFont (FreeSans), GPLv3 with the font exception.
+- **Korean, Japanese and Chinese text:** GNU Unifont, via U8g2_for_Adafruit_GFX.
+
+This project isn't affiliated with ETS or Spotify.
 
 ## Licence
 
-MIT, see [LICENSE](LICENSE).
+MIT. See [LICENSE](LICENSE).

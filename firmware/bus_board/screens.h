@@ -1,20 +1,46 @@
-// Which screens there are, and how taps move between them. No Arduino calls, so
-// tests/timer_test.cpp can check it on a PC.
+// Which screens there are, what a tap opens, and what's showing when nobody taps. No Arduino
+// calls, so tests/timer_test.cpp can check it on a PC. Times called `ms` are millis().
 #pragma once
 #include <stdint.h>
+#include "config.h"
 
-enum Screen { S_BUS, S_MUSIC, S_CLOCK, S_NIGHT, S_TIMER };
+enum Screen { S_BUS, S_MUSIC, S_CLOCK, S_NIGHT, S_TIMER, S_HOME };
 
-// The screen after (or before) this one: bus times, Now Playing, clock, timer and round again.
-inline Screen neighbour(Screen from, bool forward, bool hasMusic) {
-  static const Screen RING[] = {S_BUS, S_MUSIC, S_CLOCK, S_TIMER};
-  int i = 2;  // the night clock counts as the clock
-  for (int k = 0; k < 4; k++)
-    if (RING[k] == from) i = k;
-  do i = (i + (forward ? 1 : 3)) % 4;
-  while (RING[i] == S_MUSIC && !hasMusic);
-  return RING[i];
+// The home screen has two rows of two icons, and each answers over its quarter of the screen.
+const int APP_W = 160, APP_ROW2_Y = 135;
+
+// The app in a place on the home screen: 0 and 1 on top, 2 and 3 below. S_HOME if it's empty.
+inline Screen appIn(int place, bool hasMusic) {
+  static const Screen APPS[] = {S_BUS, S_MUSIC, S_CLOCK, S_TIMER};
+  if (!hasMusic && place > 0) place++;  // the others move up
+  return place < 4 ? APPS[place] : S_HOME;
 }
+inline Screen appAt(int x, int y, bool hasMusic) {
+  return appIn((y >= APP_ROW2_Y ? 2 : 0) + (x >= APP_W ? 1 : 0), hasMusic);
+}
+
+// What's showing: the screen someone opened, or else the board's own pick for now (`byTime`).
+struct Navigator {
+  bool opened = false;
+  Screen screen = S_HOME;     // what they opened,
+  uint32_t at = 0;            // when,
+  Screen instead = S_CLOCK;   // and what the board would have shown
+
+  void open(Screen s, Screen byTime, uint32_t ms) {
+    opened = true;
+    screen = s;
+    at = ms;
+    instead = byTime;
+  }
+  Screen current(Screen byTime, uint32_t ms) {
+    const bool recent = ms - at < HOME_MS;
+    if (screen == S_HOME) opened = opened && recent;
+    // The clock is where the board rests, so it only stays until the board's own pick changes.
+    // In the night hours that pick is the dimmed clock, which comes back after HOME_MS.
+    if (screen == S_CLOCK) opened = opened && byTime == instead && (byTime != S_NIGHT || recent);
+    return opened ? screen : byTime;
+  }
+};
 
 // A raw touch reading as a pixel, 0 to size - 1. `lo` and `hi` are the readings at the edges.
 inline int toPixel(int raw, int lo, int hi, int size) {

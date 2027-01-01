@@ -46,7 +46,7 @@
 #define WEATHER_REFRESH (10 * 60000)
 #define WEATHER_RETRY 60000           // after a failed weather fetch
 
-#define TAP_OVERRIDE_MS (2 * 60000)   // a tap switches screens for 2 minutes
+#define HOME_MS (2 * 60000)           // the home screen gives way to the clock after 2 minutes
 #define SOON_WINDOW_MIN 180           // further out than this, show clock times
 
 // Touch calibration: raw readings at the screen edges, worked out from presses on known keys.

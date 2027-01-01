@@ -2,6 +2,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <initializer_list>
 
 #include "../firmware/bus_board/config.h"
 #include "../firmware/bus_board/countdown.h"
@@ -100,7 +101,7 @@ static void tapping() {
   check(all, "each key answers over its whole area");
   check(c.hit(319, 239) == 'D' && c.hit(PAD_X, 239) == 'C', "the corners of the keypad work");
   check(c.hit(70, 217) == 'S', "Start is under the time");
-  check(c.hit(20, 90) == '<' && c.hit(120, 90) == '>', "beside the keypad, left goes back and right goes forward");
+  check(c.hit(20, 90) == 'H' && c.hit(120, 90) == 'H', "a tap anywhere beside the keypad goes home");
   c = typed("10S", 0);
   check(c.hit(100, 217) == 'S' && c.hit(270, 217) == 'R', "a running timer has Pause and Reset");
   check(c.hit(20, 90) == 0 && c.hit(300, 90) == 0, "taps elsewhere don't leave a running timer");
@@ -108,19 +109,57 @@ static void tapping() {
   check(c.hit(20, 20) == 'S' && c.hit(300, 217) == 'S', "when time's up, a tap anywhere stops it");
 }
 
-static void switchingScreens() {
-  const Screen order[] = {S_BUS, S_MUSIC, S_CLOCK, S_TIMER};
-  bool forward = true, back = true;
-  for (int i = 0; i < 4; i++) {
-    forward = forward && neighbour(order[i], true, true) == order[(i + 1) % 4];
-    back = back && neighbour(order[i], false, true) == order[(i + 3) % 4];
+static void tappingHome() {
+  check(appAt(80, 73, true) == S_BUS && appAt(240, 73, true) == S_MUSIC, "the top icons are bus times and music");
+  check(appAt(80, 175, true) == S_CLOCK && appAt(240, 175, true) == S_TIMER, "the bottom icons are the clock and the timer");
+  check(appAt(0, 0, true) == S_BUS && appAt(319, 0, true) == S_MUSIC && appAt(0, 239, true) == S_CLOCK &&
+        appAt(319, 239, true) == S_TIMER, "each icon answers over its whole quarter of the screen");
+  check(appAt(80, 128, true) == S_BUS && appAt(80, 141, true) == S_CLOCK, "a label belongs to the icon above it");
+  check(appAt(80, 73, false) == S_BUS && appAt(240, 73, false) == S_CLOCK && appAt(80, 175, false) == S_TIMER,
+        "without Spotify the other icons move up");
+  check(appAt(240, 175, false) == S_HOME, "and the empty place opens nothing");
+}
+
+static void leavingHome() {
+  const uint32_t T = 5000;
+  Navigator n;
+  check(n.current(S_CLOCK, T) == S_CLOCK && n.current(S_BUS, T) == S_BUS, "the board picks until someone taps");
+  n.open(S_HOME, S_CLOCK, T);
+  check(n.current(S_CLOCK, T + 119999) == S_HOME, "the home screen stays for 2 minutes");
+  check(n.current(S_CLOCK, T + 120000) == S_CLOCK, "then it gives way to the clock");
+  check(n.current(S_MUSIC, T + 120001) == S_MUSIC, "and the board picks again");
+  n.open(S_HOME, S_BUS, 0xFFFFFFFF - 3000);  // millis() starts again from 0 after 49 days
+  check(n.current(S_BUS, 2000) == S_HOME, "home stays when millis() wraps");
+  check(n.current(S_BUS, 120000) == S_BUS, "and still gives way after that");
+}
+
+static void keepingAppsOpen() {
+  const uint32_t T = 5000, HOUR = 3600000;
+  for (Screen app : {S_BUS, S_MUSIC, S_TIMER}) {
+    Navigator n;
+    n.open(app, S_CLOCK, T);
+    check(n.current(S_CLOCK, T + HOUR) == app, "an app stays open");
+    check(n.current(S_MUSIC, T + 2 * HOUR) == app && n.current(S_BUS, T + 3 * HOUR) == app &&
+          n.current(S_NIGHT, T + 4 * HOUR) == app, "nothing comes up over it");
+    n.open(S_HOME, S_NIGHT, T + 5 * HOUR);
+    check(n.current(S_NIGHT, T + 5 * HOUR) == S_HOME, "until someone goes home");
   }
-  check(forward, "forward goes bus, music, clock, timer and round again");
-  check(back, "back goes the other way");
-  check(neighbour(S_BUS, true, false) == S_CLOCK, "forward skips music without Spotify");
-  check(neighbour(S_CLOCK, false, false) == S_BUS, "back skips music without Spotify");
-  check(neighbour(S_NIGHT, true, true) == S_TIMER, "the night clock is the clock: forward is the timer");
-  check(neighbour(S_NIGHT, false, true) == S_MUSIC, "the night clock is the clock: back is music");
+}
+
+// The clock is where the board rests, so opening it mustn't stop bus times or music from coming up.
+static void openingTheClock() {
+  const uint32_t T = 5000, HOUR = 3600000;
+  Navigator n;
+  n.open(S_CLOCK, S_MUSIC, T);
+  check(n.current(S_MUSIC, T + HOUR) == S_CLOCK, "the clock stays open over music that was already on");
+  check(n.current(S_CLOCK, T + HOUR) == S_CLOCK && n.current(S_MUSIC, T + HOUR) == S_MUSIC, "but music that starts later comes up");
+  n.open(S_CLOCK, S_CLOCK, T);
+  check(n.current(S_BUS, T + HOUR) == S_BUS, "so do bus times in the morning");
+  n.open(S_CLOCK, S_CLOCK, T);
+  check(n.current(S_NIGHT, T + HOUR) == S_NIGHT, "and it dims at night");
+  n.open(S_CLOCK, S_NIGHT, T);
+  check(n.current(S_NIGHT, T + 119999) == S_CLOCK, "opened at night, it's bright with the weather");
+  check(n.current(S_NIGHT, T + 120000) == S_NIGHT, "and dims after 2 minutes");
 }
 
 static void touching() {
@@ -155,7 +194,10 @@ int main() {
   timesUp();
   holdingTheScreen();
   tapping();
-  switchingScreens();
+  tappingHome();
+  leavingHome();
+  keepingAppsOpen();
+  openingTheClock();
   touching();
   realTaps();
   if (!failures) printf("ok\n");

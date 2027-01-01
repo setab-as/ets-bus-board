@@ -12,6 +12,9 @@ Spotify, the clock and the weather for the rest of the day.
   <img src="docs/images/clock.webp" width="49%" alt="Clock and weather screen: 2:53, Sunday, December 27, -8 degrees and partly cloudy, over a blue sky with clouds">
   <img src="docs/images/timer.webp" width="49%" alt="Timer screen: 12:30 typed in, a green Start button and a number keypad">
 </p>
+<p align="center">
+  <img src="docs/images/home.webp" width="49%" alt="Home screen: the date and time above four icons, for Bus, Music, Clock and Timer">
+</p>
 <p align="center"><em>Drawn by the board's own code on a PC. The route, bus times and weather are made up.</em></p>
 
 ## Contents
@@ -33,11 +36,12 @@ Spotify, the clock and the weather for the rest of the day.
 | **Now Playing** | Album art, title, artist, progress and the next song from Spotify, including Korean, Japanese and Chinese titles |
 | **Clock** | Time, date and current weather, over a moving background that matches the weather |
 | **Timer** | A keypad for any time up to 99:59, then a large countdown |
+| **Home** | An icon for each of the screens above |
 
 Bus times come from ETS's live feed when it has them, and from the schedule
 otherwise. If the board can't reach the server, it marks the times as offline.
 
-**The screen changes by time of day:**
+**When you haven't opened anything, the screen changes by time of day:**
 
 | When | Screen |
 |---|---|
@@ -45,9 +49,14 @@ otherwise. If the board can't reach the server, it marks the times as offline.
 | Night: 10 pm to 7 am, or 11 pm to 10 am on Friday and Saturday nights | Dimmed clock, or Now Playing if music is on |
 | Any other time | Now Playing if music is on, otherwise the clock |
 
-**To change screens yourself,** tap the right half for the next screen or the left
-half for the previous one. The board returns to its usual screen after 2 minutes. A
-timer keeps its screen until you stop or reset it.
+**To open a screen yourself,** tap anywhere to go to the home screen, then tap an icon.
+
+- Bus times, Now Playing and the timer stay open until you go home again. The timer's
+  buttons come first: to go home from its keypad, tap to the left of the keys. Once a
+  timer is started, it keeps the screen until you stop or reset it.
+- The home screen gives way to the usual screen after 2 minutes.
+- The clock stays until the usual screen changes, such as when music starts. At night it
+  dims after 2 minutes.
 
 **The light on the back** glows onto the wall: amber when it's nearly time to leave,
 red when it's time to go or a timer ends, and the album cover's colour during music.
@@ -61,8 +70,8 @@ The project has three parts:
 2. **The server** (`api/`) runs on Vercel's free plan. It combines ETS's schedule with
    the live feed and looks up the weather, so the board has less to do.
 3. **The mock** (`server.py` and `static/`) shows the bus, music and clock screens in a
-   browser, so you can try them without the hardware. It has the original look and no
-   timer.
+   browser, so you can try them without the hardware. It has the original look, and no
+   timer or home screen.
 
 ## Getting started
 

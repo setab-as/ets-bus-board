@@ -62,7 +62,7 @@ struct Countdown {
     }
   }
 
-  // The key at a point on the screen; '<' or '>' to change screens, or 0 for nothing.
+  // The key at a point on the screen; 'H' for the home screen, or 0 for nothing.
   char hit(int x, int y) const {
     if (phase == DONE) return 'S';  // a tap anywhere stops it
     const bool bar = y >= TIMER_BAR_Y - 5;
@@ -71,6 +71,6 @@ struct Countdown {
       int col = (x - PAD_X) / (KEY_W + KEY_GAP), row = y / (KEY_H + KEY_GAP);
       return "123456789C0D"[row * 3 + col];
     }
-    return bar ? 'S' : x < PAD_X / 2 ? '<' : '>';
+    return bar ? 'S' : 'H';
   }
 };

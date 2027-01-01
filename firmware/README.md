@@ -3,9 +3,9 @@
 For the ELEGOO 2.8" ESP32 display (E32R28T, a "Cheap Yellow Display" type board).
 
 - `bus_board/`: the real thing. Bus times, clock and weather from the cloud server, and
-  Spotify's Now Playing (`music.ino`), switching by time of day like the mock. A tap on the
-  right half goes bus times -> Now Playing -> clock -> timer for 2 minutes, and a tap on the
-  left half goes back. Music that is playing also beats the night clock.
+  Spotify's Now Playing (`music.ino`), switching by time of day like the mock. Music that is
+  playing also beats the night clock. A tap goes to the home screen (`screen_home.ino`),
+  which has an icon for each screen.
 - `spotify_login.py`: gives the board its own Spotify sign-in (run once).
 - `screen_test/`: colour bars and a touch dot, for checking the hardware.
 
@@ -66,12 +66,21 @@ logged. It also takes a few commands:
   other strengths for red, green and blue in percent, e.g. `white 100 90 80`, then put the
   best ones in `config.h` (`GLOW_BALANCE_R`, `_G`, `_B`).
 
-## Timer and touch
+## Home screen, timer and touch
+
+The rules for what a tap opens and how long it stays are in `screens.h`. Bus times, Now
+Playing and the timer stay open until someone goes home, and nothing comes up over them. The
+home screen gives way after `HOME_MS` (2 minutes). The clock is where the board rests, so it
+only stays until the time of day or the music calls for another screen. Without a Spotify
+sign-in, the Music icon is left out.
+
+The board still restarts at 4 am to free memory, unless music or a timer is on. An app that
+was left open then gives way to the clock.
 
 The timer screen (`timer_screen.ino`, with its rules in `countdown.h`) has a keypad on the
-right. To leave it, tap beside the keypad, above Start: the left part goes back to the clock
-and the right part on to the bus times. A timer that is running, paused or flashing keeps
-the screen until you reset or stop it. It looks the same in every `LOOK`.
+right. To go home, tap beside the keypad, above Start. A timer that is running, paused or
+flashing keeps the screen until you reset or stop it. The home and timer screens look the
+same in every `LOOK`.
 
 If the keypad picks the wrong keys, line touch up with the screen: watch the log while you
 tap close to each edge. Each tap shows as `tap at 12,229 (raw 340,3650)`. Put the raw

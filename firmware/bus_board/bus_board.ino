@@ -6,8 +6,9 @@
 //   - Now Playing: what's on Spotify (music.ino), when something is playing
 //   - Night: the clock, dimmed
 //   - Timer (timer_screen.ino): type a time and count it down
-// Screens switch by time of day (config.h); a tap on the right or left half goes to the
-// next or previous one for 2 minutes. A timer that's on keeps its screen.
+//   - Home (screen_home.ino): an icon for each of the others
+// Screens switch by time of day (config.h). A tap goes to the home screen, and a tap there
+// opens an app, which stays open (screens.h). A timer that's on keeps its screen.
 //
 // Data comes from the cloud server (API_BASE) over HTTPS, fetched on the
 // other CPU core so drawing never stalls. Updates can go over Wi-Fi (OTA).
@@ -681,9 +682,8 @@ void drawClock(const Weather &w, time_t now, bool night, float t) {
 }
 
 // ---------------------------------------------------------------- screens --
-Screen override = S_BUS;
+Navigator navigator;
 bool musicShowing = false;  // something is playing (or was paused under a minute ago)
-uint32_t overrideUntil = 0;
 bool redraw = false;  // something else was drawn over the screen
 Countdown countdown;  // the timer
 
@@ -705,9 +705,7 @@ Screen autoScreen(time_t now) {
 }
 Screen currentScreen(time_t now) {
   if (countdown.on()) return S_TIMER;  // running, paused or flashing: stay until it's stopped
-  if (overrideUntil && millis() < overrideUntil) return override;
-  overrideUntil = 0;
-  return autoScreen(now);
+  return navigator.current(autoScreen(now), millis());
 }
 bool busSoon(time_t now) {  // fetch often around the bus window
   struct tm lt;
@@ -726,13 +724,11 @@ void handleTouch(time_t now) {
   int x = toPixel(p.x, TOUCH_X_MIN, TOUCH_X_MAX, W), y = toPixel(p.y, TOUCH_Y_MIN, TOUCH_Y_MAX, H);
   logf("tap at %d,%d (raw %d,%d)\n", x, y, p.x, p.y);
 
-  // Left half: the previous screen. Right half: the next one. On the timer, its buttons come first.
-  Screen cur = currentScreen(now);
-  char key = cur == S_TIMER ? countdown.hit(x, y) : x < W / 2 ? '<' : '>';
-  if (key == '<' || key == '>') cur = neighbour(cur, key == '>', spotifyEnabled());
+  // On the home screen a tap opens an app; anywhere else it goes home, after the timer's buttons.
+  Screen cur = currentScreen(now), to = cur == S_HOME ? appAt(x, y, spotifyEnabled()) : S_HOME;
+  char key = cur == S_TIMER ? countdown.hit(x, y) : 'H';
+  if (key == 'H') navigator.open(to, autoScreen(now), millis());
   else if (key) countdown.press(key, millis());
-  override = cur;
-  overrideUntil = millis() + TAP_OVERRIDE_MS;
   redraw = true;
 }
 
@@ -807,14 +803,14 @@ void setup() {
 // True if nothing on this screen moves, so it only changes when the minute does.
 bool isStill(Screen s, const Weather &w) {
   if (!clockSet()) return false;
-  if (s == S_NIGHT) return true;
+  if (s == S_NIGHT || s == S_HOME) return true;
   Kind k = kindOf(w);
   return s == S_CLOCK && (k == K_NONE || k == K_FOG || (k == K_CLEAR && w.isDay));
 }
 uint32_t frameEvery(Screen s, const Weather &w, const Track &t) {
   if (s == S_BUS) return 500;  // the countdown and the LEAVE NOW flash
   if (s == S_MUSIC) return t.playing ? (LOOK == LOOK_ORIGINAL ? 200 : 500) : 1000;  // level bars and progress
-  if (s == S_NIGHT) return 1000;
+  if (s == S_NIGHT || s == S_HOME) return 1000;
   switch (kindOf(w)) {
     case K_RAIN: case K_STORM: case K_SNOW: return 90;
     case K_PARTLY: case K_CLOUDY: return 250;  // slow drifting clouds
@@ -889,15 +885,16 @@ void loop() {
   glowTick(s, b, t, now);
 
   // Long uptimes slowly fragment memory until secure downloads (album art first)
-  // stop fitting. Restart quietly while the night clock is showing: once a day
-  // at 4 am, or sooner if memory gets too tight. Takes a few seconds.
+  // stop fitting. Restart quietly in the night hours when no music or timer is on: once a day
+  // at 4 am, or sooner if memory gets too tight and the night clock is showing. Takes a few
+  // seconds, and an app that was left open gives way to the clock.
   static uint32_t lowSince = 0;
   if (freeBlock < LOW_BLOCK) { if (!lowSince) lowSince = millis(); } else lowSince = 0;
-  if (s == S_NIGHT && clockSet()) {
+  if (byTime == S_NIGHT && !countdown.on() && clockSet()) {
     struct tm lt;
     localtime_r(&now, &lt);
     bool daily = lt.tm_hour == 4 && lt.tm_min < 5 && millis() > 6UL * 3600 * 1000;
-    bool tight = lowSince && millis() - lowSince > 120000;
+    bool tight = s == S_NIGHT && lowSince && millis() - lowSince > 120000;
     if (daily || tight) {
       logf("Restarting to free memory (%s)\n", daily ? "daily" : "memory tight");
       delay(200);
@@ -907,6 +904,7 @@ void loop() {
 
   uint32_t ms = millis();
   if (s == S_CLOCK || s == S_NIGHT) changed = wxCopied != wxDrawn;  // new bus times or music don't show here
+  if (s == S_HOME) changed = false;  // only the date and time do
   bool due = isStill(s, w) ? now / 60 != minuteDrawn : ms - lastDraw >= frameEvery(s, w, t);
   if (s == S_TIMER) {  // only when the number, the flash or the clock changes
     changed = false;
@@ -918,6 +916,8 @@ void loop() {
     timerDrawn = countdown.shows(ms);
     if (s == S_TIMER) {
       drawTimer(now, ms);
+    } else if (s == S_HOME) {
+      drawHome(now);
     } else if (LOOK == LOOK_PLAIN) {
       if (s == S_BUS) drawBusPlain(b, now, ms);
       else if (s == S_MUSIC) drawMusicPlain(t, now);

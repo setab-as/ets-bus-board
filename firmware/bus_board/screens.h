@@ -24,7 +24,7 @@ struct Navigator {
   bool opened = false;
   Screen screen = S_HOME;     // what they opened,
   uint32_t at = 0;            // when,
-  Screen instead = S_CLOCK;   // and what the board would have shown
+  Screen instead = S_CLOCK;   // and what the board would have shown (on home, the latest pick)
 
   void open(Screen s, Screen byTime, uint32_t ms) {
     opened = true;
@@ -33,8 +33,13 @@ struct Navigator {
     instead = byTime;
   }
   Screen current(Screen byTime, uint32_t ms) {
-    const bool recent = ms - at < HOME_MS;
-    if (screen == S_HOME) opened = opened && recent;
+    const bool recent = ms - at < (screen == S_HOME && byTime == S_MUSIC ? HOME_MUSIC_MS : HOME_MS);
+    // Bus times and music that come due come up over the home screen, but not over an app.
+    if (screen == S_HOME) {
+      const bool due = byTime != instead && (byTime == S_BUS || byTime == S_MUSIC);
+      opened = opened && recent && !due;
+      instead = byTime;
+    }
     // The clock is where the board rests, so it only stays until the board's own pick changes.
     // In the night hours that pick is the dimmed clock, which comes back after HOME_MS.
     if (screen == S_CLOCK) opened = opened && byTime == instead && (byTime != S_NIGHT || recent);

@@ -133,6 +133,30 @@ static void leavingHome() {
   check(n.current(S_BUS, 120000) == S_BUS, "and still gives way after that");
 }
 
+static void comingUpOverHome() {
+  const uint32_t T = 5000;
+  Navigator n;
+  n.open(S_HOME, S_CLOCK, T);
+  check(n.current(S_CLOCK, T + 9000) == S_HOME, "home stays while nothing is due");
+  check(n.current(S_MUSIC, T + 10000) == S_MUSIC, "music that starts comes up over home");
+  check(n.current(S_CLOCK, T + 11000) == S_CLOCK, "and home doesn't come back when it stops");
+  n.open(S_HOME, S_CLOCK, T);
+  check(n.current(S_BUS, T + 10000) == S_BUS, "so do bus times when they're due");
+  n.open(S_HOME, S_MUSIC, T);
+  check(n.current(S_MUSIC, T + 14999) == S_HOME, "with music already on, there are 15 seconds to pick an app");
+  check(n.current(S_MUSIC, T + 15000) == S_MUSIC, "then Now Playing comes back");
+  n.open(S_HOME, S_MUSIC, T);
+  n.open(S_BUS, S_MUSIC, T + 10000);
+  check(n.current(S_MUSIC, T + 60000) == S_BUS, "but not over an app they picked");
+  n.open(S_HOME, S_MUSIC, T);
+  check(n.current(S_CLOCK, T + 20000) == S_HOME && n.current(S_CLOCK, T + 119999) == S_HOME, "without music, home stays for 2 minutes");
+  n.open(S_HOME, S_MUSIC, T);
+  check(n.current(S_CLOCK, T + 1000) == S_HOME, "home stays when music stops");
+  check(n.current(S_MUSIC, T + 2000) == S_MUSIC, "and new music comes up");
+  n.open(S_HOME, S_CLOCK, T);
+  check(n.current(S_NIGHT, T + 1000) == S_HOME, "home stays when the night starts");
+}
+
 static void keepingAppsOpen() {
   const uint32_t T = 5000, HOUR = 3600000;
   for (Screen app : {S_BUS, S_MUSIC, S_TIMER}) {
@@ -196,6 +220,7 @@ int main() {
   tapping();
   tappingHome();
   leavingHome();
+  comingUpOverHome();
   keepingAppsOpen();
   openingTheClock();
   touching();

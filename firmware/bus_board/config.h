@@ -47,6 +47,7 @@
 #define WEATHER_RETRY 60000           // after a failed weather fetch
 
 #define HOME_MS (2 * 60000)           // the home screen gives way to the clock after 2 minutes
+#define HOME_MUSIC_MS 15000           // and to Now Playing after 15 seconds, if music is already on
 #define SOON_WINDOW_MIN 180           // further out than this, show clock times
 
 // Touch calibration: raw readings at the screen edges, worked out from presses on known keys.

@@ -57,7 +57,7 @@ The board prints its IP on the USB serial log at start-up.
 
 The board also sends its log to port 23 on your home network, so you can check
 it while it's on the wall: `telnet <board IP>` (or any TCP client). It shows
-fetch results, memory, and why the board last restarted. Nothing secret is
+fetch results, screen changes, memory, and why the board last restarted. Nothing secret is
 logged. It also takes a few commands:
 
 - `art` sends the stored album cover as hex rows.
@@ -70,9 +70,10 @@ logged. It also takes a few commands:
 
 The rules for what a tap opens and how long it stays are in `screens.h`. Bus times, Now
 Playing and the timer stay open until someone goes home, and nothing comes up over them. The
-home screen gives way after `HOME_MS` (2 minutes). The clock is where the board rests, so it
-only stays until the time of day or the music calls for another screen. Without a Spotify
-sign-in, the Music icon is left out.
+home screen gives way after `HOME_MS` (2 minutes), or as soon as music starts or bus times
+are due. If music was already on, it goes back to Now Playing after `HOME_MUSIC_MS` (15
+seconds). The clock is where the board rests, so it only stays until the time of day or the
+music calls for another screen. Without a Spotify sign-in, the Music icon is left out.
 
 The board still restarts at 4 am to free memory, unless music or a timer is on. An app that
 was left open then gives way to the clock.

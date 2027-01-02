@@ -54,7 +54,9 @@ otherwise. If the board can't reach the server, it marks the times as offline.
 - Bus times, Now Playing and the timer stay open until you go home again. The timer's
   buttons come first: to go home from its keypad, tap to the left of the keys. Once a
   timer is started, it keeps the screen until you stop or reset it.
-- The home screen gives way to the usual screen after 2 minutes.
+- The home screen gives way to the usual screen after 2 minutes, or as soon as music
+  starts or the morning's bus times are due. If music was already playing, it goes back to
+  Now Playing after 15 seconds.
 - The clock stays until the usual screen changes, such as when music starts. At night it
   dims after 2 minutes.
 

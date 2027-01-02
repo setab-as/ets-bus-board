@@ -910,6 +910,10 @@ void loop() {
     changed = false;
     due = countdown.shows(ms) != timerDrawn || now / 60 != minuteDrawn;
   }
+  if (s != lastScreen) {
+    static const char *const NAMES[] = {"bus times", "Now Playing", "clock", "night clock", "timer", "home"};
+    logf("screen: %s\n", NAMES[s]);
+  }
   if (changed || redraw || due || s != lastScreen) {
     wxDrawn = wxCopied;
     redraw = false;
